@@ -207,7 +207,7 @@ Generate or copy your **MCP token** in the WebUI (`/system/settings` → **MCP t
 
 By default, `sensitive-content` stays `off` when no endpoint is configured.
 
-You can plug in our hosted, low-false-positive **307M semantic sensitive-content detection API** (`v1.8-unified-dual-head`, distinguishing real credentials / identity / financial / health secrets from `.env.example` placeholders, Git hashes, and test fixtures — **Zero Data Retention**, request payloads are never logged or stored):
+You can plug in our hosted, low-false-positive **307M semantic sensitive-content detection & redaction API** (`v1.8-unified-dual-head-span`), which in a single forward pass distinguishes real credentials / identity / financial / health secrets from `.env.example` placeholders, Git hashes, and test fixtures, and returns **character-level sensitive `spans`** together with **redacted `safe_content`** (replacing secrets with `[REDACTED]`) — **Zero Data Retention** (request payloads are never logged or stored):
 
 - **Online Playground (no login required)** & **Free API Key (500 calls/day)**: **[https://www.zhisoft.top/agent-audit](https://www.zhisoft.top/agent-audit)**
 - **On-premise deployment & enterprise customization**: Contact us from the page above for self-hosted deployments, custom rules, or higher daily quotas.
@@ -226,6 +226,31 @@ Or start directly via CLI:
 agent-audit serve \
   --sensitive-url https://www.zhisoft.top/v1/chat/completions \
   --sensitive-api-key aa_live_...
+```
+
+### Direct REST API & Redaction Output (`safe_content` / `spans`)
+
+You can also call `POST https://www.zhisoft.top/v1/sensitive/check` directly in your own pipeline to obtain both the allow/block verdict and the redacted text (the OpenAI-compatible `/v1/chat/completions` endpoint returns the same JSON fields inside `choices[0].message.content`):
+
+```bash
+curl -X POST https://www.zhisoft.top/v1/sensitive/check \
+  -H "Authorization: Bearer aa_live_..." \
+  -H "Content-Type: application/json" \
+  -d '{"text": "export AWS_ACCESS_KEY_ID=AKIA4X9M2Q7P8L3K6N5R"}'
+```
+
+```json
+{
+  "code": 0,
+  "data": {
+    "action": "block",
+    "categories": ["credentials"],
+    "spans": [{ "category": "credentials", "start": 25, "end": 45 }],
+    "span_status": "complete",
+    "safe_content": "export AWS_ACCESS_KEY_ID=[REDACTED]",
+    "role": { "verdict": "keep", "score": 0.924, "threshold": 0.5 }
+  }
+}
 ```
 
 ---
