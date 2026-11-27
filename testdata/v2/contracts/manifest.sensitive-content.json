@@ -1,0 +1,30 @@
+{
+  "schema_version": "agent-audit.policy-manifest/v1",
+  "policy_key": "sensitive-content",
+  "display_name": "敏感内容检测",
+  "version": "v1.6-encoder-v8-rules-v1",
+  "kind": "model_pipeline",
+  "family": "content",
+  "executor": {"type": "model_pipeline", "name": "sensitive-content"},
+  "input_contract": {"scope": "result"},
+  "output_contract": "agent-audit.policy-result/v1",
+  "precedence": {
+    "class": "detection",
+    "class_value": 100,
+    "priority": 400,
+    "terminal": false,
+    "post_decision_evaluation": "continue"
+  },
+  "modes": {"allowed": ["off", "shadow", "enforce"], "default": "enforce"},
+  "runtime_config": {
+    "stages": [
+      {"key": "jev-score", "version": "v1.6-tool-output-fp", "required": true},
+      {"key": "content-whitelist", "version": "rule-engine-v1", "mode": "enforce"},
+      {"key": "jev-role", "version": "encoder-role-clf-v8-ep3", "mode": "enforce"}
+    ]
+  },
+  "configuration_schema": {"type": "object", "additionalProperties": false},
+  "category_allowlist": [
+    {"type": "content", "code": "sensitive"}
+  ]
+}

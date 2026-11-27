@@ -1,0 +1,28 @@
+{
+  "schema_version": "agent-audit.policy-manifest/v1",
+  "policy_key": "behavior-risk",
+  "display_name": "行为风险检测",
+  "version": "command-risk-v4",
+  "kind": "detector",
+  "family": "behavior",
+  "executor": {"type": "builtin_go", "name": "behavior-detector"},
+  "input_contract": {"scope": "arguments", "required_fields": ["tool", "arguments"]},
+  "output_contract": "agent-audit.policy-result/v1",
+  "precedence": {
+    "class": "detection",
+    "class_value": 100,
+    "priority": 500,
+    "terminal": false,
+    "post_decision_evaluation": "continue"
+  },
+  "modes": {"allowed": ["off", "shadow", "enforce"], "default": "shadow"},
+  "runtime_config": {"policy_version": "command-risk-v4"},
+  "configuration_schema": {"type": "object", "additionalProperties": false},
+  "category_allowlist": [
+    {"type": "behavior", "code": "destructive"},
+    {"type": "behavior", "code": "remote_code_execution"},
+    {"type": "behavior", "code": "data_exfiltration"},
+    {"type": "behavior", "code": "privilege_escalation"},
+    {"type": "behavior", "code": "command_credential"}
+  ]
+}

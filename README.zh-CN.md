@@ -1,0 +1,183 @@
+# Agent Audit (OSS Lite)
+
+[English](README.md) | [简体中文](README.zh-CN.md)
+
+**面向 AI Coding Agent 的轻量级单文件运行时风控与审计引擎** —— 支持 Claude Code、Cursor、Windsurf、OpenCode、Pi 以及任意 MCP Server。
+
+零外部数据库、无需 Docker、毫秒级 Shell AST 高危命令拦截、内置中英双语 WebUI、跨所有 Agent 通用的单次放行凭证。
+
+![Agent Audit 演示](assets/demo.gif)
+
+---
+
+## 功能特点
+
+- **单文件静态二进制（`CGO_ENABLED=0`）**：内置纯 Go SQLite（`~/.agent-audit/audit.db`，`0600` 权限）与内置中英双语 WebUI，无需 PostgreSQL 和 Docker，开箱即用。
+- **毫秒级行为风险引擎（`command-risk-v4`）**：基于 Shell AST 的确定性检测，1 毫秒内识别破坏性删除（`rm -rf /`）、远程代码执行（`curl ... | sh`）、反弹 Shell、权限提升与凭据读取。
+- **灵活的本地策略体系（`off | shadow | enforce`）**：
+  - **黑白名单策略**：支持 `tool`、`skill`、`content`、`llm_model`、`file_operation` 五个维度与全局/接入点覆盖；
+  - **CEL 条件表达式策略（`expr-v1`）**：支持精细条件组合、内置语法参考与历史记录试跑。
+- **全主流 Agent 覆盖**：
+  - **Claude Code**：原生 `PreToolUse` 实时阻断 + `PostToolUse` 审计（`agent-audit hook claude-code --enforce`）；
+  - **任意 MCP 客户端（Cursor / Windsurf / Claude Desktop / OpenCode）**：透明 stdio 代理（`agent-audit mcp-proxy --enforce -- <原命令>`）；
+  - **Pi / OpenCode**：提供轻量扩展脚本（`integrations/pi`、`integrations/opencode`）。
+- **通用误报单次放行机制**：被拦下时提示 8 位 `trace` 前缀，由**人**在终端运行 `agent-audit allow <前缀>` 或在 WebUI 详情页点「单次放行」即可重试通过；不暴露给 MCP 工具，防止 Agent 自我放行。
+- **内置 MCP 策略管理面**：支持在回环地址（`127.0.0.1:8769/mcp`，独立 MCP token 鉴权）让 Agent 直接查询审计记录与管理策略。
+- **统一配置文件**：在 `~/.agent-audit/config.yaml` 配置一次端口、数据库路径与 Token，`serve`、`allow`、`hook`、`mcp-proxy` 全部自动共享。
+
+---
+
+## 运行逻辑与核心模块
+
+```mermaid
+flowchart LR
+  subgraph Agents["AI Coding Agents"]
+    CC["Claude Code<br/>(Pre/PostToolUse Hook)"]
+    MCP["Cursor / Windsurf / Claude<br/>(agent-audit mcp-proxy)"]
+    PI["Pi / OpenCode<br/>(扩展 Hook)"]
+  end
+
+  subgraph Engine["agent-audit（单文件 Go 引擎）"]
+    API["HTTP API & 内置 WebUI<br/>127.0.0.1:8767"]
+    GRANT["单次放行凭证 allow_grants<br/>（仅人工 CLI / WebUI 可创建）"]
+    BEH["行为风险引擎<br/>(Shell AST · < 1 ms)"]
+    POL["黑白名单 & CEL (expr-v1)<br/>策略引擎"]
+    DEC["决策聚合器<br/>(allow / block / unknown)"]
+    DB[("内置 SQLite<br/>~/.agent-audit/audit.db")]
+    MCPS["MCP 管理服务<br/>127.0.0.1:8769/mcp"]
+  end
+
+  CLOUD["可选：云端敏感内容检测 API<br/>（即将开放）"]
+
+  CC -->|sync| API
+  MCP -->|sync| API
+  PI -->|async 内联| API
+  API --> GRANT --> POL --> BEH --> DEC --> DB
+  DEC -. 可选 .-> CLOUD
+  MCPS --> DB
+```
+
+| 模块 | 路径 | 职责说明 |
+|---|---|---|
+| CLI 与运行入口 | `cmd/agent-audit/` | `serve`、`check`、`allow`、`hook claude-code`、`mcp-proxy`、`init` 及 `~/.agent-audit/config.yaml` 加载 |
+| 行为风险引擎 | `internal/v2/policy/behavior/` & `facts/` | Shell AST 解析（`mvdan.cc/sh/v3`）、文件操作事实提取与高危命令规则集 |
+| 名单与 CEL 策略 | `internal/v2/policy/list/` & `expr/` | 多维度黑白名单匹配、沙箱化 CEL（`expr-v1`）编译与求值 |
+| 决策聚合核心 | `internal/v2/decision/` & `app/` | 按优先级汇总最终结论（`allow-grant` > 白名单 > 黑名单 > 检测引擎） |
+| 嵌入式存储 | `internal/v2/store/sqlite/` | 纯 Go SQLite（`modernc.org/sqlite`）WAL 持久化审计记录、策略、绑定与放行凭证 |
+| WebUI 与接口层 | `internal/v2/httpapi/` & `webui/` | REST API、本机安全鉴权门禁与内嵌 Vue 3 + Element Plus 管理台 |
+| MCP 控制面 | `internal/v2/mcp/` | 本机 Streamable HTTP MCP 服务，供 Agent 查询日志与编排策略 |
+
+---
+
+## 快速上手
+
+### 1. 编译单文件二进制
+
+```bash
+go build -trimpath -ldflags='-s -w' -o agent-audit ./cmd/agent-audit
+```
+
+或使用 `mise` 一并重编前端与二进制：
+
+```bash
+mise run oss-build
+```
+
+### 2. 1 秒本地测试命令拦截（无需启动服务）
+
+```bash
+./agent-audit check --command "git status"
+# ALLOW  (no behavior risk matched)
+
+./agent-audit check --command "rm -rf /"
+# BLOCK  destructive (rm_recursive_force_root)
+```
+
+### 3. 生成配置并启动本机服务
+
+```bash
+./agent-audit init --write-config   # 生成 ~/.agent-audit/config.yaml (0600)
+./agent-audit serve                 # 管理台：http://127.0.0.1:8767
+```
+
+### 4. 接入你的 Coding Agent
+
+运行 `./agent-audit init` 可直接打印完整配置片段：
+
+**Claude Code（`~/.claude/settings.json`）**
+
+```json
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash|Write|Edit",
+        "hooks": [
+          { "type": "command", "command": "agent-audit hook claude-code --enforce" }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": ".*",
+        "hooks": [
+          { "type": "command", "command": "agent-audit hook claude-code" }
+        ]
+      }
+    ]
+  }
+}
+```
+
+**任意 MCP 客户端（Cursor / Windsurf / Claude Desktop / OpenCode）**
+
+```json
+{
+  "mcpServers": {
+    "filesystem": {
+      "command": "agent-audit",
+      "args": ["mcp-proxy", "--enforce", "--app", "filesystem", "--", "npx", "-y", "@modelcontextprotocol/server-filesystem", "."]
+    }
+  }
+}
+```
+
+### 5. 误报单次放行
+
+高危拦截时提示里会附带 8 位 `trace` 前缀：
+
+```bash
+agent-audit allow <trace前8位>              # 单次放行（默认 5 分钟有效）
+agent-audit allow --uses 3 --ttl 10m <id>  # 自定义次数与有效期
+```
+
+或者直接在 WebUI（`http://127.0.0.1:8767`）的「审核详情」页点击 **「单次放行」**，再让 Agent 重试即可。
+
+---
+
+## 云端敏感内容检测 API 接入（即将开放）
+
+未配置敏感内容检测地址时，`sensitive-content` 策略默认保持关闭（`off`），不会产生虚假安全感。
+
+面向 AI Agent 工具返回内容的**低误报语义级敏感内容检测 API**（区分真实凭据/密钥/隐私数据与测试夹具、占位符、构建哈希，承诺零正文留存）正在开发中，上线后只需在 `~/.agent-audit/config.yaml` 填入两行即可接入：
+
+```yaml
+# ~/.agent-audit/config.yaml（待云端 API 上线后启用）
+sensitive_url: "https://api.example.com/v1/sensitive/check"
+sensitive_api_key: "sk-..."
+```
+
+---
+
+## 安全设计
+
+- 默认仅监听 `127.0.0.1`，非回环地址强制拒绝 `--no-auth` 与 MCP 服务绑定；
+- `~/.agent-audit/audit.db` 与 `config.yaml` 自动以 `0700` 目录 / `0600` 文件权限创建；
+- 远程 `--sensitive-url` 内置 SSRF 校验（仅限 HTTP/HTTPS，禁止链路本地与云元数据 IP）；
+- 单次放行凭证仅允许人工经由本机 CLI 或 WebUI 创建，不暴露给 MCP 工具。
+
+详见 [SECURITY.md](SECURITY.md)。
+
+## 开源协议
+
+本项目基于 [Apache License 2.0](LICENSE) 开源。

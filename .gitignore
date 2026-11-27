@@ -1,0 +1,19 @@
+.env
+bin/
+dist/
+data/
+*.db
+*.db-shm
+*.db-wal
+coverage.out
+webui/node_modules/
+.codegraph/
+rule-replay
+
+# 开源时排除：个人/内部文件（工作区保留）
+AGENTS.md
+.opencode/
+.pi/
+.specify/
+deploy/**/.env
+agent-audit-v2-migrate

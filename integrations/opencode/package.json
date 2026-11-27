@@ -1,0 +1,7 @@
+{
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test sensitive-audit.test.js review-tools.test.js"
+  }
+}

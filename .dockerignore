@@ -1,0 +1,10 @@
+.git
+.codegraph
+bin
+data
+docs
+integrations
+*.db
+*.db-shm
+*.db-wal
+coverage.out

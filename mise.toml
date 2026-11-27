@@ -1,0 +1,24 @@
+[tools]
+go = "1.26.8"
+node = "22.22.3"
+"go:honnef.co/go/tools/cmd/staticcheck" = "2026.1"
+
+[env]
+CGO_ENABLED = "0"
+
+[tasks.check]
+description = "Static analysis, Go tests, hook tests and web i18n checks"
+run = "staticcheck ./... && go test ./... && node --test integrations/opencode/sensitive-audit.test.js && node --experimental-strip-types --test integrations/pi/sensitive-audit.test.ts && node webui/scripts/check-i18n.mjs"
+
+[tasks.web-i18n]
+description = "Check web UI i18n key parity and hardcoded Chinese"
+run = "node webui/scripts/check-i18n.mjs"
+
+[tasks.web-build]
+description = "Build the Vue and ECharts web UI"
+run = "npm --prefix webui run build"
+
+[tasks.oss-build]
+description = "Build the standalone zero-CGO agent-audit binary"
+depends = ["web-build"]
+run = "mkdir -p dist && CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o dist/agent-audit ./cmd/agent-audit"

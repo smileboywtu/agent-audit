@@ -1,0 +1,161 @@
+:root {
+  --el-color-primary: var(--app-primary);
+  --el-color-success: var(--app-success);
+  --el-color-warning: var(--app-warning);
+  --el-color-danger: var(--app-danger);
+  --el-text-color-primary: var(--app-text);
+  --el-text-color-regular: var(--app-text-secondary);
+  --el-text-color-secondary: var(--app-text-muted);
+  --el-text-color-placeholder: var(--app-text-placeholder);
+  --el-border-color: var(--app-border);
+  --el-border-color-light: var(--app-card-border);
+  --el-border-color-lighter: var(--app-divider);
+  --el-bg-color: var(--app-surface);
+  --el-bg-color-page: var(--app-bg);
+  --el-font-family: var(--app-font-family);
+  --el-font-size-base: var(--app-fs-body);
+  --el-font-size-small: var(--app-fs-label);
+  --el-font-size-extra-small: var(--app-fs-caption);
+  --el-border-radius-base: var(--app-radius-sm);
+  --el-border-radius-small: var(--app-radius-sm);
+}
+
+.el-card {
+  border-color: var(--app-card-border) !important;
+  border-radius: var(--app-radius-md) !important;
+}
+
+.el-card.is-never-shadow {
+  box-shadow: var(--app-shadow-card) !important;
+}
+
+.el-descriptions__label {
+  font-weight: var(--app-fw-semibold) !important;
+  color: var(--app-text-secondary) !important;
+}
+
+/* ---- Tag 全局基线：soft 淡底体系，与全站语义色同源 ---- */
+/* light（默认）与 plain 统一为「淡底 + 同族浅描边 + 同族深色文字」；
+   dark 保持白字彩底不干预。文字用 dark-2 深色：12px 小字在淡底上的
+   可读性优于 EP 默认基色。所有取值见 tokens.css。 */
+.el-tag {
+  --el-tag-border-radius: var(--app-radius-sm);
+  --el-tag-font-size: var(--app-fs-caption);
+  font-weight: var(--app-fw-medium);
+  /* EP 固定 height + __content line-height:normal：Noto CJK ascent≈116% em，
+     行盒溢出固定高度内容区后字形偏上贴边框。改为 min-height 保底三档尺寸、
+     高度由内容撑开，inline-flex 居中在任意字体度量下都垂直居中。 */
+  height: auto;
+  min-height: 24px;
+}
+
+.el-tag--small {
+  height: auto;
+  min-height: 20px;
+}
+
+.el-tag--large {
+  height: auto;
+  min-height: 32px;
+}
+
+.el-tag.el-tag--primary {
+  --el-tag-bg-color: var(--app-primary-soft);
+  --el-tag-border-color: var(--app-primary-border);
+  --el-tag-text-color: var(--app-tag-primary-text);
+}
+.el-tag.el-tag--success {
+  --el-tag-bg-color: var(--app-success-soft);
+  --el-tag-border-color: var(--app-success-border);
+  --el-tag-text-color: var(--app-tag-success-text);
+}
+.el-tag.el-tag--warning {
+  --el-tag-bg-color: var(--app-warning-soft);
+  --el-tag-border-color: var(--app-warning-border);
+  --el-tag-text-color: var(--app-tag-warning-text);
+}
+.el-tag.el-tag--danger,
+.el-tag.el-tag--error {
+  --el-tag-bg-color: var(--app-danger-soft);
+  --el-tag-border-color: var(--app-danger-border);
+  --el-tag-text-color: var(--app-tag-danger-text);
+}
+.el-tag.el-tag--info {
+  --el-tag-bg-color: var(--app-info-soft);
+  --el-tag-border-color: var(--app-info-border);
+  --el-tag-text-color: var(--app-tag-info-text);
+}
+
+/* plain 与 light 同底同色，不再使用白底（EP 默认 plain 是 fill-color-blank） */
+.el-tag.el-tag--plain.el-tag--primary { --el-tag-bg-color: var(--app-primary-soft); --el-tag-border-color: var(--app-primary-border); }
+.el-tag.el-tag--plain.el-tag--success { --el-tag-bg-color: var(--app-success-soft); --el-tag-border-color: var(--app-success-border); }
+.el-tag.el-tag--plain.el-tag--warning { --el-tag-bg-color: var(--app-warning-soft); --el-tag-border-color: var(--app-warning-border); }
+.el-tag.el-tag--plain.el-tag--danger,
+.el-tag.el-tag--plain.el-tag--error { --el-tag-bg-color: var(--app-danger-soft); --el-tag-border-color: var(--app-danger-border); }
+.el-tag.el-tag--plain.el-tag--info { --el-tag-bg-color: var(--app-info-soft); --el-tag-border-color: var(--app-info-border); }
+
+.el-tag.tag-mono {
+  font-family: var(--app-mono-family);
+}
+
+.el-tag.tag-strong {
+  font-weight: var(--app-fw-semibold);
+}
+
+.app-dialog.el-dialog {
+  padding: 0;
+  border-radius: var(--app-radius-md);
+}
+
+.app-dialog .el-dialog__header {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-height: 52px;
+  margin: 0;
+  padding: 0 var(--app-space-10) 0 var(--app-space-5);
+  border-bottom: 1px solid var(--app-divider);
+}
+
+.app-dialog .el-dialog__title {
+  font-size: var(--app-fs-card-title);
+  font-weight: var(--app-fw-semibold);
+  line-height: var(--app-lh-tight);
+  color: var(--app-text-strong);
+}
+
+.app-dialog .el-dialog__headerbtn {
+  top: 50%;
+  right: var(--app-space-4);
+  width: 32px;
+  height: 32px;
+  transform: translateY(-50%);
+}
+
+.app-dialog .el-dialog__body {
+  padding: var(--app-space-5);
+  text-align: left;
+  color: var(--app-text);
+  max-height: 72vh;
+  overflow-y: auto;
+}
+
+.app-dialog .el-dialog__footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--app-space-2);
+  margin: 0;
+  padding: var(--app-space-3) var(--app-space-5);
+  border-top: 1px solid var(--app-divider);
+}
+
+/* 表格内标签不换行；列宽按单元格内容预算，超出用省略号 */
+.el-table .el-tag {
+  white-space: nowrap;
+}
+
+/* 管理台密度：单元格内边距收敛，给长英文标签留出余量 */
+.el-table .cell {
+  padding-left: var(--app-space-2);
+  padding-right: var(--app-space-2);
+}

@@ -1,0 +1,183 @@
+# Agent Audit (OSS Lite)
+
+[English](README.md) | [简体中文](README.zh-CN.md)
+
+**Lightweight, single-binary runtime guardrail & audit engine for AI Coding Agents** — Claude Code, Cursor, Windsurf, OpenCode, Pi, and any MCP server.
+
+Zero external database, zero Docker required, sub-millisecond Shell AST blocking, embedded WebUI, and universal one-time bypass grants.
+
+![Agent Audit Demo](assets/demo.gif)
+
+---
+
+## Features
+
+- **Single Static Binary (`CGO_ENABLED=0`)**: Embedded SQLite (`~/.agent-audit/audit.db`, `0600`) and embedded bilingual (`en` / `zh-CN`) WebUI. No PostgreSQL or Docker required.
+- **Sub-Millisecond Behavior Risk Engine (`command-risk-v4`)**: Deterministic Shell AST analyzer catches destructive commands (`rm -rf /`), remote code execution (`curl ... | sh`), reverse shells, privilege escalation, and credential access in < 1 ms.
+- **Custom Policies (`off | shadow | enforce`)**:
+  - **List policies**: Allowlists / denylists across `tool`, `skill`, `content`, `llm_model`, and `file_operation` targets.
+  - **CEL expression policies (`expr-v1`)**: Fine-grained rules with built-in syntax reference and dry-run testing.
+- **Universal Agent Coverage**:
+  - **Claude Code**: Native `PreToolUse` real-time blocking + `PostToolUse` audit (`agent-audit hook claude-code --enforce`).
+  - **Any MCP Client (Cursor / Windsurf / Claude Desktop / OpenCode)**: Transparent stdio proxy (`agent-audit mcp-proxy --enforce -- <cmd>`).
+  - **Pi & OpenCode**: Lightweight extension hooks in `integrations/pi` and `integrations/opencode`.
+- **Universal False-Positive Bypass**: Human-approved one-time allow grants via CLI (`agent-audit allow <trace_prefix>`) or one click in the WebUI detail page — never exposed to MCP tools so agents cannot self-approve.
+- **Built-in MCP Management Server**: Manage policies, bindings, and trace queries directly from your agent via loopback Streamable HTTP (`127.0.0.1:8769/mcp`, protected by a dedicated MCP token).
+- **Shared Config File**: Configure `listen`, `mcp_listen`, `db`, and tokens once in `~/.agent-audit/config.yaml`; shared automatically by `serve`, `allow`, `hook`, and `mcp-proxy`.
+
+---
+
+## Architecture & Modules
+
+```mermaid
+flowchart LR
+  subgraph Agents["AI Coding Agents"]
+    CC["Claude Code<br/>(Pre/PostToolUse Hook)"]
+    MCP["Cursor / Windsurf / Claude<br/>(agent-audit mcp-proxy)"]
+    PI["Pi / OpenCode<br/>(Extension Hook)"]
+  end
+
+  subgraph Engine["agent-audit (Single Go Binary)"]
+    API["HTTP API & Embedded WebUI<br/>127.0.0.1:8767"]
+    GRANT["One-Time Allow Grants<br/>(Human CLI / WebUI only)"]
+    BEH["Behavior Risk Engine<br/>(Shell AST · < 1 ms)"]
+    POL["List & CEL (expr-v1)<br/>Policy Engine"]
+    DEC["Decision Aggregator<br/>(allow / block / unknown)"]
+    DB[("Embedded SQLite<br/>~/.agent-audit/audit.db")]
+    MCPS["MCP Management Server<br/>127.0.0.1:8769/mcp"]
+  end
+
+  CLOUD["Optional Cloud Sensitive-Content API<br/>(Coming Soon)"]
+
+  CC -->|sync| API
+  MCP -->|sync| API
+  PI -->|async inline| API
+  API --> GRANT --> POL --> BEH --> DEC --> DB
+  DEC -. optional .-> CLOUD
+  MCPS --> DB
+```
+
+| Module | Path | Responsibility |
+|---|---|---|
+| CLI & Runtime | `cmd/agent-audit/` | `serve`, `check`, `allow`, `hook claude-code`, `mcp-proxy`, `init`, `~/.agent-audit/config.yaml` loader |
+| Behavior Engine | `internal/v2/policy/behavior/` & `facts/` | Shell AST parsing (`mvdan.cc/sh/v3`), file-op extraction, deterministic risk rules |
+| List & CEL Policies | `internal/v2/policy/list/` & `expr/` | Allowlist/denylist matcher & sandboxed CEL (`expr-v1`) compiler/evaluator |
+| Decision Core | `internal/v2/decision/` & `app/` | Precedence aggregation (`allow-grant` > `allowlist` > `denylist` > detectors) |
+| Storage | `internal/v2/store/sqlite/` | Pure-Go SQLite (`modernc.org/sqlite`) WAL store for traces, policies, bindings, and allow grants |
+| WebUI & API | `internal/v2/httpapi/` & `webui/` | REST API, loopback-safe auth gate, and embedded Vue 3 + Element Plus console |
+| MCP Control Plane | `internal/v2/mcp/` | Loopback Streamable HTTP MCP tools for trace lookup and policy administration |
+
+---
+
+## Quick Start
+
+### 1. Build
+
+```bash
+go build -trimpath -ldflags='-s -w' -o agent-audit ./cmd/agent-audit
+```
+
+Or rebuild both WebUI and binary with `mise`:
+
+```bash
+mise run oss-build
+```
+
+### 2. Test a Command Locally (No Daemon Needed)
+
+```bash
+./agent-audit check --command "git status"
+# ALLOW  (no behavior risk matched)
+
+./agent-audit check --command "rm -rf /"
+# BLOCK  destructive (rm_recursive_force_root)
+```
+
+### 3. Generate Config & Start the Daemon
+
+```bash
+./agent-audit init --write-config   # creates ~/.agent-audit/config.yaml (0600)
+./agent-audit serve                 # WebUI: http://127.0.0.1:8767
+```
+
+### 4. Connect Your Agent
+
+Run `./agent-audit init` to print copy-paste configs, or use:
+
+**Claude Code (`~/.claude/settings.json`)**
+
+```json
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash|Write|Edit",
+        "hooks": [
+          { "type": "command", "command": "agent-audit hook claude-code --enforce" }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": ".*",
+        "hooks": [
+          { "type": "command", "command": "agent-audit hook claude-code" }
+        ]
+      }
+    ]
+  }
+}
+```
+
+**Any MCP Client (Cursor / Windsurf / Claude Desktop / OpenCode)**
+
+```json
+{
+  "mcpServers": {
+    "filesystem": {
+      "command": "agent-audit",
+      "args": ["mcp-proxy", "--enforce", "--app", "filesystem", "--", "npx", "-y", "@modelcontextprotocol/server-filesystem", "."]
+    }
+  }
+}
+```
+
+### 5. Unblock a False Positive
+
+When a tool call is blocked, the message includes an 8-character `trace` prefix:
+
+```bash
+agent-audit allow <trace_prefix>           # grants 1 retry (valid for 5m)
+agent-audit allow --uses 3 --ttl 10m <id>  # custom uses & TTL
+```
+
+Or click **Allow once** on the trace detail page in the WebUI (`http://127.0.0.1:8767`).
+
+---
+
+## Optional Cloud Sensitive-Content API (Coming Soon)
+
+By default, `sensitive-content` is set to `off` when no sensitive-content endpoint is configured.
+
+A hosted, low-false-positive **307M semantic sensitive-content detection API** (distinguishing real credentials/PII/financial/health secrets from placeholders, test fixtures, and hashes — with Zero Data Retention) is under active development and will plug directly into `oss-lite`:
+
+```yaml
+# ~/.agent-audit/config.yaml (preview — cloud endpoint coming soon)
+sensitive_url: "https://api.example.com/v1/sensitive/check"
+sensitive_api_key: "sk-..."
+```
+
+---
+
+## Security
+
+- Binds to `127.0.0.1` by default; refuses `--no-auth` or MCP binding on non-loopback interfaces.
+- Creates `~/.agent-audit/audit.db` and `config.yaml` with `0700` directory / `0600` file permissions.
+- Validates remote `--sensitive-url` against SSRF (HTTP/HTTPS only; blocks link-local and cloud metadata IPs).
+- One-time allow grants are human-only (CLI / WebUI) and never exposed as MCP tools.
+
+See [SECURITY.md](SECURITY.md) for details.
+
+## License
+
+Licensed under the [Apache License 2.0](LICENSE).

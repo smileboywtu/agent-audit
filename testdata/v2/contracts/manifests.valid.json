@@ -1,0 +1,48 @@
+[
+  {
+    "schema_version": "agent-audit.policy-manifest/v1",
+    "policy_key": "behavior-risk",
+    "display_name": "行为风险检测",
+    "version": "command-risk-v1-go1",
+    "kind": "detector",
+    "family": "behavior",
+    "executor": {"type": "builtin_go", "name": "behavior-detector"},
+    "input_contract": {"scope": "arguments", "required_fields": ["tool", "arguments"]},
+    "output_contract": "agent-audit.policy-result/v1",
+    "precedence": {
+      "class": "detection",
+      "class_value": 100,
+      "priority": 500,
+      "terminal": false,
+      "post_decision_evaluation": "continue"
+    },
+    "modes": {"allowed": ["off", "shadow", "enforce"], "default": "shadow"},
+    "runtime_config": {"policy_version": "command-risk-v1"},
+    "configuration_schema": {"type": "object", "additionalProperties": false},
+    "category_allowlist": [
+      {"type": "behavior", "code": "destructive"},
+      {"type": "behavior", "code": "remote_code_execution"}
+    ]
+  },
+  {
+    "schema_version": "agent-audit.policy-manifest/v1",
+    "policy_key": "sensitive-content",
+    "display_name": "敏感内容检测",
+    "version": "v1.6-encoder-v8-rules-v1",
+    "kind": "model_pipeline",
+    "family": "content",
+    "executor": {"type": "model_pipeline", "name": "sensitive-content"},
+    "input_contract": {"scope": "result"},
+    "output_contract": "agent-audit.policy-result/v1",
+    "precedence": {
+      "class": "detection",
+      "class_value": 100,
+      "priority": 400,
+      "terminal": false,
+      "post_decision_evaluation": "continue"
+    },
+    "modes": {"allowed": ["off", "shadow", "enforce"], "default": "enforce"},
+    "runtime_config": {"stages": []},
+    "configuration_schema": {"type": "object", "additionalProperties": false}
+  }
+]

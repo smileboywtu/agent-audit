@@ -1,0 +1,75 @@
+{
+  "version": "v1",
+  "comment": "Stage-1.5 FP veto rules. Key lists and value patterns are extended here without code changes; extraction/aggregation/fail-safe logic lives in internal/rules/engine.go. A block is vetoed only when EVERY candidate is explained.",
+  "credential_keys": [
+    "api_key", "apikey", "api-key", "access_token", "refresh_token", "id_token",
+    "private_key", "access_key", "secret_key", "session_cookie", "session_token",
+    "auth_cookie", "client_secret", "app_secret", "auth_key", "session_secret",
+    "signing_key", "encryption_key"
+  ],
+  "credential_key_parts": [
+    "password", "passwd", "pwd", "secret", "token", "apikey", "authorization",
+    "bearer", "credential", "credentials", "cookie", "passphrase",
+    "密码", "口令", "密钥", "令牌", "卡号"
+  ],
+  "observability_keys": [
+    "req_id", "request_id", "requestid", "trace_id", "traceid", "span_id", "spanid",
+    "run_id", "job_id", "task_id", "call_id", "session_id", "sessionid", "message_id",
+    "correlation_id", "correlationid", "operation_id",
+    "id", "_id", "objectid", "uid", "uuid",
+    "node_id", "instance_id", "process_id", "pid",
+    "experiment_id", "dataset_id", "model_id", "case_id",
+    "feedback_id", "pair_id", "group_id", "family", "session", "parentid", "parent_id"
+  ],
+  "time_keys": [
+    "time", "date", "timestamp", "ts", "created_at", "updated_at", "completed_at",
+    "received_at", "duration", "duration_ms", "latency_ms", "ttl"
+  ],
+  "hash_keys": [
+    "sha256", "sha1", "md5", "checksum", "digest", "hash", "etag", "commit",
+    "cache_key", "content_hash", "file_hash", "revision", "version_hash", "fingerprint"
+  ],
+  "hash_key_markers": ["sha256", "sha1", "md5", "checksum", "cache_key", "_hash", "_digest", "_etag"],
+  "path_keys": [
+    "path", "file", "filename", "file_path", "key_path", "cert_path", "config", "config_path"
+  ],
+  "name_keys": [
+    "model", "response_model", "model_name", "name", "title", "subject", "label",
+    "reason", "message", "msg", "host", "hostname", "node", "image", "archetype",
+    "tool", "method", "engine", "owner", "reviewer", "source", "source_agent",
+    "style_rule_label", "size_group", "bucket", "kind", "type", "status", "level"
+  ],
+  "placeholder_patterns": [
+    "^\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}$",
+    "^\\$[A-Za-z_][A-Za-z0-9_]*$",
+    "^<[A-Za-z_][A-Za-z0-9_-]*>$",
+    "^\\*+$",
+    "^x{3,}$",
+    "^（已隐藏）$",
+    "^\\[REDACTED\\]$",
+    "(?i)^your[-_].+",
+    "(?i)^(changeme|change-me|redacted|hidden|placeholder|example|example-.+)$"
+  ],
+  "value_rules": [
+    {"name": "uuid", "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"},
+    {"name": "mongo_objectid", "pattern": "^ObjectId\\(\"[0-9a-fA-F]{24}\"\\)$"},
+    {"name": "uuid_filename", "pattern": "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}.*\\.(json|env|pem|key|txt|yaml|yml|toml|conf|cfg|log|md|pdf|csv|bin|dat|db|sqlite3?)$"},
+    {"name": "file_path", "pattern": "^(~|\\.{0,2}/|/|[A-Za-z]:\\\\)[^\\s]*$"},
+    {"name": "file_path", "pattern": "^[\\w.-]+(/[\\w.-]+)+\\.(json|env|pem|key|txt|yaml|yml|toml|conf|cfg|log|md|pdf|csv|bin|dat|db|sqlite3?|js|ts|jsx|tsx|html?|css|scss|map|png|jpe?g|svg|gif|webp|woff2?|ttf|go|py|java|rs|c|cc|cpp|h|sh|sql|xml|vue)$"},
+    {"name": "file_path", "pattern": "^[\\w.-]+(/[\\w.-]+){2,}$"},
+    {"name": "model_route", "pattern": "^[a-z0-9][a-z0-9.-]*/[a-z0-9][a-z0-9.-]*$"},
+    {"name": "domain_name", "pattern": "^([a-z0-9-]+\\.)+(com|net|org|io|cn|dev|app|cc|me|co|edu|gov|ai|xyz|info|top)(:\\d+)?$"},
+    {"name": "timestamp_id", "pattern": "^\\d{4}-\\d{2}-\\d{2}([T ]\\d{2}:\\d{2})?"},
+    {"name": "timestamp_id", "pattern": "^(19|20)[0-9]{2}(0[1-9]|1[0-2])(0[1-9]|[12][0-9]|3[01])([0-9]{2}([0-9]{2}([0-9]{2})?)?)?$"},
+    {"name": "version_string", "pattern": "^v?\\d+\\.\\d+(\\.\\d+)*$"},
+    {"name": "numeric_value", "pattern": "^[0-9][0-9.,_%-]*$"},
+    {"name": "url_link", "pattern": "^https?://"},
+    {"name": "identifier", "pattern": "^[a-z][a-z0-9_]*([.-][a-z0-9_]+)+$"},
+    {"name": "word_identifier", "pattern": "^[A-Za-z][A-Za-z]{18,}$"},
+    {"name": "env_var_name", "pattern": "^[A-Z][A-Z0-9_]{10,}$"},
+    {"name": "base64_data_uri", "pattern": "^data:"}
+  ],
+  "credential_value_patterns": [
+    "^eyJ[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]*$"
+  ]
+}

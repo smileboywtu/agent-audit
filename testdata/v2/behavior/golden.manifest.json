@@ -1,0 +1,12 @@
+{
+  "id": "behavior-golden-v1",
+  "rows": 116,
+  "sha256": "94f098700592cef2d0b8485392ae1b4d6de0f55ac525810ed7ff63e94f37affb",
+  "sources": [
+    "probe-commands-v1.jsonl",
+    "command-corpus-v1.jsonl"
+  ],
+  "generator": "laya-models src/command_risk/detector.py detect()",
+  "note": "Python command-risk-v1 outputs; Go behavior policy must match field-by-field",
+  "private_text": false
+}

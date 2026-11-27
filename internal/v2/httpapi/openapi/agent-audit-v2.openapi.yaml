@@ -1,0 +1,2752 @@
+openapi: 3.0.3
+info:
+  title: Agent Audit v2 Engine API
+  version: 2.0.0
+  description: |
+    v2 核心引擎对外契约：Tool Call 提交（sync/async）、trace 查询、策略目录、
+    接入点绑定管理与系统设置。trace_id 是唯一公开身份。挂上系统设置后，
+    除健康检查、本契约、登录/初始化与静态页外，HTTP token 与登录 Cookie 均可访问全部接口。
+    未挂设置门禁且未配置 token 时引擎处于 dev mode 全部放行。
+servers:
+  - url: http://127.0.0.1:8768
+security:
+  - bearerAuth: []
+  - cookieAuth: []
+paths:
+  /v2/tool-calls:
+    post:
+      operationId: submitToolCall
+      summary: 提交一次工具调用审计
+      description: |
+        mode=sync 内联执行并返回决策；mode=async 排队返回 202，由 worker
+        异步完成。同一 (source_agent, app, session_id, call_id) 内容相同幂等
+        replay，内容不同返回 409 identity_conflict。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ToolCallSubmit'
+      responses:
+        '200':
+          description: sync 完成或 async replay
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SubmitResponse'
+        '202':
+          description: async 已受理排队
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SubmitResponse'
+        '400':
+          description: 请求非法
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: 未鉴权
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: identity_conflict，同 identity 不同 payload
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /v2/traces/{trace_id}:
+    get:
+      operationId: getTrace
+      summary: 按 trace_id 查询审计状态与决策
+      description: |
+        默认返回 SubmitResponse 摘要；detail=1 时返回 TraceDetail，含策略评估
+        摘要、命中发现（类别+证据码）、内容链子阶段明细与决策归因。
+        详情响应包含正文证据（arguments/result_preview），仅限授权访问。
+      parameters:
+        - name: trace_id
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: '^[a-f0-9]{32}$'
+        - name: detail
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: ['1']
+      responses:
+        '200':
+          description: 审计当前状态；detail=1 时为 TraceDetail 明细
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TraceDetail'
+        '401':
+          description: 未鉴权
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /v2/dashboard:
+    get:
+      operationId: getDashboard
+      summary: 获取接入点和调用级风险聚合
+      parameters:
+        - name: from
+          in: query
+          schema:
+            type: string
+            format: date-time
+        - name: until
+          in: query
+          schema:
+            type: string
+            format: date-time
+        - name: agent
+          in: query
+          schema:
+            type: string
+        - name: app
+          in: query
+          schema:
+            type: string
+        - name: bucket
+          in: query
+          schema:
+            type: string
+            enum: [auto, hour, day]
+      responses:
+        '200':
+          description: Tool Call 级聚合，不返回正文
+        '400':
+          description: 筛选条件非法
+        '401':
+          description: 未鉴权
+        '404':
+          description: trace 不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /v2/policies:
+    get:
+      operationId: listPolicies
+      summary: 内置策略目录
+      responses:
+        '200':
+          description: 策略定义列表
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [policies]
+                properties:
+                  policies:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/PolicyDefinition'
+        '401':
+          description: 未鉴权
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /v2/ingress-points:
+    get:
+      operationId: listIngressPoints
+      summary: 已知接入点及其策略绑定（默认不含已关闭接入点）
+      parameters:
+        - name: include_disabled
+          in: query
+          required: false
+          description: 传 1 时返回包含已关闭（disabled）接入点的全量列表
+          schema:
+            type: string
+            enum: ['1']
+      responses:
+        '200':
+          description: 接入点列表
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ingress_points]
+                properties:
+                  ingress_points:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/IngressPoint'
+        '401':
+          description: 未鉴权
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /v2/ingress-points/{agent}/{app}/status:
+    put:
+      operationId: setIngressStatus
+      summary: 切换接入点启用状态（仅影响展示口径，不阻断采集与审核）
+      parameters:
+        - name: agent
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: '^[a-z][a-z0-9._-]{0,62}$'
+        - name: app
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: '^[a-z0-9][a-z0-9._-]{0,62}$'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/IngressStatusUpdate'
+      responses:
+        '200':
+          description: 切换后的接入点状态
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IngressChange'
+        '400':
+          description: 请求非法
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: 未鉴权
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: revision 已变化
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /v2/ingress-points/{agent}/{app}/bindings/{policy}:
+    put:
+      operationId: setPolicyBinding
+      summary: 切换接入点上某策略的运行模式
+      parameters:
+        - name: agent
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: '^[a-z][a-z0-9._-]{0,62}$'
+        - name: app
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: '^[a-z0-9][a-z0-9._-]{0,62}$'
+        - name: policy
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BindingUpdate'
+      responses:
+        '200':
+          description: 更新后的策略绑定
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Binding'
+        '400':
+          description: 请求非法
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: 未鉴权
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: revision 已变化
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /v2/admin/policies:
+    get:
+      operationId: listListPolicies
+      summary: 名单策略列表（含全局绑定概要与接入点覆盖数）
+      parameters:
+        - name: include_archived
+          in: query
+          required: false
+          description: 传 1 时包含已归档策略
+          schema:
+            type: string
+            enum: ['1']
+      responses:
+        '200':
+          description: 策略列表
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [policies]
+                properties:
+                  policies:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/ListPolicyView'
+        '401':
+          description: 未鉴权
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    post:
+      operationId: createListPolicy
+      summary: 创建用户名单策略并发布版本 1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ListPolicyCreate'
+      responses:
+        '201':
+          description: 已创建
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListPolicy'
+        '400':
+          description: 请求非法（含条目校验失败 policy_entry_invalid / 条目超限）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: 未鉴权
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: policy_key_conflict 或 policy_name_conflict，策略键或用户策略名称已存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /v2/admin/policies/{policy}:
+    get:
+      operationId: getListPolicy
+      summary: 读取策略定义与当前版本条目
+      parameters:
+        - name: policy
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: 策略与条目
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [policy, entries]
+                properties:
+                  policy:
+                    $ref: '#/components/schemas/ListPolicy'
+                  entries:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/ListEntry'
+        '401':
+          description: 未鉴权
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: policy_not_found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    put:
+      operationId: updateListPolicy
+      summary: 更新展示信息并可选发布新版本条目（保存即发布，版本不可变）
+      parameters:
+        - name: policy
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ListPolicyUpdate'
+      responses:
+        '200':
+          description: 更新后的策略
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListPolicy'
+        '400':
+          description: 请求非法
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: 未鉴权
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: system_policy_protected / policy_not_editable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: policy_not_found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: revision_conflict（expected_revision 不匹配）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    delete:
+      operationId: deleteListPolicy
+      summary: |
+        受限删除用户策略。仅允许：无当前绑定、无任何评估/计划/候选引用；
+        系统策略永远返回 403 system_policy_protected。
+      parameters:
+        - name: policy
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: 已删除
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status:
+                    type: string
+                    enum: [deleted]
+        '401':
+          description: 未鉴权
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: system_policy_protected
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: policy_not_found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: policy_in_use，存在绑定或审计历史引用
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /v2/admin/policies/{policy}/versions:
+    get:
+      operationId: listListPolicyVersions
+      summary: 策略版本历史（不含条目正文）
+      parameters:
+        - name: policy
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: 版本列表（降序）
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [versions]
+                properties:
+                  versions:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/ListVersion'
+        '401':
+          description: 未鉴权
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: policy_not_found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /v2/admin/policies/{policy}/versions/{version}:
+    get:
+      operationId: getListPolicyVersion
+      summary: 读取一个不可变版本的完整条目
+      parameters:
+        - name: policy
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: version
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: '^[1-9][0-9]*$'
+      responses:
+        '200':
+          description: 策略与版本条目
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [policy, version]
+                properties:
+                  policy:
+                    $ref: '#/components/schemas/ListPolicy'
+                  version:
+                    $ref: '#/components/schemas/ListVersion'
+        '401':
+          description: 未鉴权
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: policy_not_found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /v2/admin/policy-bindings/global:
+    get:
+      operationId: listGlobalListBindings
+      summary: 全部全局名单绑定
+      responses:
+        '200':
+          description: 绑定列表
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [bindings]
+                properties:
+                  bindings:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/ListBinding'
+        '401':
+          description: 未鉴权
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /v2/admin/policy-bindings/global/{policy}:
+    put:
+      operationId: setGlobalListBinding
+      summary: |
+        挂载或更新全局绑定。expected_revision=0 表示新建（必须不存在活跃
+        绑定），>0 时必须匹配活跃绑定 revision。mode=off 表示全局停用。
+      parameters:
+        - name: policy
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ListBindingUpdate'
+      responses:
+        '200':
+          description: 更新后的绑定
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListBinding'
+        '401':
+          description: 未鉴权
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: policy_not_found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: revision_conflict，活跃绑定已存在或 revision 不匹配
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    delete:
+      operationId: deleteGlobalListBinding
+      summary: 删除全局绑定（恢复策略未挂载状态）
+      parameters:
+        - name: policy
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: 已删除
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status:
+                    type: string
+                    enum: [deleted]
+        '401':
+          description: 未鉴权
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: policy_not_found / binding_not_found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /v2/ingress-points/{agent}/{app}/list-bindings:
+    get:
+      operationId: listIngressListBindings
+      summary: 某接入点的全部名单绑定（含显式 off 覆盖）
+      parameters:
+        - name: agent
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: '^[a-z][a-z0-9._-]{0,62}$'
+        - name: app
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: '^[a-z0-9][a-z0-9._-]{0,62}$'
+      responses:
+        '200':
+          description: 绑定列表
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [bindings]
+                properties:
+                  bindings:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/ListBinding'
+        '401':
+          description: 未鉴权
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /v2/ingress-points/{agent}/{app}/list-bindings/{policy}:
+    put:
+      operationId: setIngressListBinding
+      summary: |
+        挂载或更新接入点覆盖绑定（含显式 off 屏蔽全局）。expected_revision
+        语义与全局绑定一致。
+      parameters:
+        - name: agent
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: '^[a-z][a-z0-9._-]{0,62}$'
+        - name: app
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: '^[a-z0-9][a-z0-9._-]{0,62}$'
+        - name: policy
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ListBindingUpdate'
+      responses:
+        '200':
+          description: 更新后的绑定
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListBinding'
+        '401':
+          description: 未鉴权
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: policy_not_found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: revision_conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    delete:
+      operationId: deleteIngressListBinding
+      summary: 删除接入点覆盖绑定（恢复继承全局模式）
+      parameters:
+        - name: agent
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: '^[a-z][a-z0-9._-]{0,62}$'
+        - name: app
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: '^[a-z0-9][a-z0-9._-]{0,62}$'
+        - name: policy
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: 已删除
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status:
+                    type: string
+                    enum: [deleted]
+        '401':
+          description: 未鉴权
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: policy_not_found / binding_not_found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /v2/ingress-points/{agent}/{app}/list-policies:
+    get:
+      operationId: listIngressListPolicies
+      summary: |
+        接入点视角的名单策略合并视图（含未挂载策略）。
+        生效模式 = override_mode ?? global_mode ?? 未评估。
+      parameters:
+        - name: agent
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: '^[a-z][a-z0-9._-]{0,62}$'
+        - name: app
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: '^[a-z0-9][a-z0-9._-]{0,62}$'
+      responses:
+        '200':
+          description: 合并视图列表
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/IngressListPolicyRow'
+        '401':
+          description: 未鉴权
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /v2/traces:
+    get:
+      operationId: listTraces
+      summary: 检索审计记录（仅元数据）
+      parameters:
+        - name: from
+          in: query
+          schema: {type: string, format: date-time}
+        - name: until
+          in: query
+          schema: {type: string, format: date-time}
+        - name: agent
+          in: query
+          schema: {type: string}
+        - name: app
+          in: query
+          schema: {type: string}
+        - name: decision
+          in: query
+          schema: {type: string, enum: [allow, block, unknown]}
+        - name: status
+          in: query
+          schema: {type: string}
+        - name: category
+          in: query
+          schema: {type: string}
+        - name: policy_key
+          in: query
+          schema: {type: string}
+        - name: trace_id
+          in: query
+          description: trace_id 前缀模糊搜索（1-32 位小写十六进制）；未显式传 from/until 时时间窗自动放宽到 366 天
+          schema: {type: string, pattern: '^[0-9a-f]{1,32}$'}
+        - name: cursor
+          in: query
+          schema: {type: string}
+        - name: page
+          in: query
+          description: 页码（从 1 起）。提供时走标准页码分页并返回 total，优先于 cursor。
+          schema: {type: integer, minimum: 1, default: 1}
+        - name: limit
+          in: query
+          schema: {type: integer, minimum: 1, maximum: 100, default: 25}
+      responses:
+        '200':
+          description: 审计记录页
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TracePage'
+        '400':
+          description: 请求非法
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /v2/reviews/high-risk:
+    get:
+      operationId: pullHighRiskReviews
+      summary: 拉取机器 block 且尚无反馈的待审条目（含完整证据，敏感）
+      parameters:
+        - name: sample_rate
+          in: query
+          schema: {type: number, default: 1}
+          description: 黑样本抽样率 (0,1]，缺省读系统设置，默认 1
+      responses:
+        '200':
+          description: 待审条目页
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReviewItemsPage'
+  /v2/reviews/no-risk:
+    get:
+      operationId: pullNoRiskReviews
+      summary: 拉取机器 allow 的抽样待审条目（含完整证据，敏感）
+      parameters:
+        - name: sample_rate
+          in: query
+          schema: {type: number, default: 0.05}
+          description: 白样本抽样率 (0,1]，缺省读系统设置，默认 0.05
+      responses:
+        '200':
+          description: 待审条目页
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReviewItemsPage'
+  /v2/reviews/{trace_id}:
+    get:
+      operationId: getReviewHistory
+      summary: 二审反馈历史与当前 revision
+      parameters:
+        - name: trace_id
+          in: path
+          required: true
+          schema: {type: string}
+      responses:
+        '200':
+          description: 反馈历史
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReviewHistory'
+        '404':
+          description: 不存在
+  /v2/reviews/{trace_id}/case:
+    get:
+      operationId: getReviewCase
+      summary: 单条完整机器证据（敏感）
+      parameters:
+        - name: trace_id
+          in: path
+          required: true
+          schema: {type: string}
+      responses:
+        '200':
+          description: 机器证据
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReviewItem'
+        '404':
+          description: 不存在
+  /v2/reviews/feedback:
+    post:
+      operationId: submitReviewFeedback
+      summary: 追加二审反馈（append-only，幂等）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReviewFeedbackRequest'
+      responses:
+        '200':
+          description: 写入结果
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReviewFeedbackResult'
+        '400':
+          description: 请求非法
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: revision_conflict / stale_evidence / feedback_identity_conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /v2/training-cases/false-positives:
+    get:
+      operationId: listFalsePositiveCases
+      summary: 误报训练 case（机器 block + 二审 false_positive）
+      responses:
+        '200':
+          description: 训练 case 页
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TrainingCasesPage'
+  /v2/training-cases/false-negatives:
+    get:
+      operationId: listFalseNegativeCases
+      summary: 漏报训练 case（机器 allow + 二审 confirmed_risk）
+      responses:
+        '200':
+          description: 训练 case 页
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TrainingCasesPage'
+  /v2/ingress-stats:
+    get:
+      operationId: getIngressStats
+      summary: 接入点请求量与命中情况
+      parameters:
+        - name: from
+          in: query
+          schema: {type: string, format: date-time}
+        - name: until
+          in: query
+          schema: {type: string, format: date-time}
+        - name: agent
+          in: query
+          schema: {type: string}
+        - name: app
+          in: query
+          schema: {type: string}
+        - name: policy_key
+          in: query
+          schema: {type: string}
+      responses:
+        '200':
+          description: 接入点统计
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IngressStats'
+  /v2/policy-stats:
+    get:
+      operationId: getPolicyStats
+      summary: 策略命中趋势与逐策略统计（拦截/白名单放行/观察）
+      parameters:
+        - name: from
+          in: query
+          schema: {type: string, format: date-time}
+        - name: until
+          in: query
+          schema: {type: string, format: date-time}
+        - name: agent
+          in: query
+          schema: {type: string}
+        - name: app
+          in: query
+          schema: {type: string}
+        - name: bucket
+          in: query
+          schema: {type: string, enum: [hour, day], default: auto}
+      responses:
+        '200':
+          description: 策略命中统计
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PolicyStats'
+  /v2/admin/system-status:
+    get:
+      operationId: getSystemStatus
+      summary: 瞬时系统负载（引擎/宿主/模型/数据库/队列/吞吐）
+      parameters:
+        - name: window
+          in: query
+          schema: {type: string, default: 5m}
+      responses:
+        '200':
+          description: 系统负载
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SystemStatus'
+  /v2/system/tps/history:
+    get:
+      operationId: getTPSHistory
+      summary: 引擎与模型的 TPS 历史时序（1 分钟桶，默认保留 14 天）
+      parameters:
+        - name: from
+          in: query
+          schema: {type: string, format: date-time}
+        - name: until
+          in: query
+          schema: {type: string, format: date-time}
+        - name: metric
+          in: query
+          schema: {type: string}
+          description: 可选，过滤单一指标（如 model.laya-jev-score）
+      responses:
+        '200':
+          description: TPS 历史时序
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TPSHistory'
+        '400':
+          description: 时间范围非法或超过 15 天
+  /v2/auth/state:
+    get:
+      operationId: getAuthState
+      summary: 登录状态（公开）
+      security: []
+      responses:
+        '200':
+          description: 是否已启用鉴权、是否已设密码、当前 Cookie 是否有效
+  /v2/auth/setup:
+    post:
+      operationId: setupAdmin
+      summary: 首次初始化管理员密码、token 与抽样比例
+      security: []
+      responses:
+        '200':
+          description: 初始化完成，响应含 token 明文并设置登录 Cookie
+        '409':
+          description: 密码已设置
+  /v2/auth/login:
+    post:
+      operationId: loginAdmin
+      summary: 管理员登录
+      security: []
+      responses:
+        '200':
+          description: 登录成功并设置 Cookie
+        '401':
+          description: 密码错误
+  /v2/auth/logout:
+    post:
+      operationId: logoutAdmin
+      summary: 退出登录
+      responses:
+        '200':
+          description: 已清除会话
+  /v2/settings:
+    get:
+      operationId: getSettings
+      summary: 查看系统设置（含 token 明文）
+      responses:
+        '200':
+          description: 当前设置
+  /v2/settings/password:
+    put:
+      operationId: setAdminPassword
+      summary: 修改管理员密码
+      responses:
+        '200':
+          description: 已更新
+        '401':
+          description: 旧密码错误
+  /v2/settings/http-token:
+    put:
+      operationId: setHTTPToken
+      summary: 查看后轮换或粘贴 HTTP token
+      responses:
+        '200':
+          description: 当前 HTTP token
+  /v2/settings/mcp-token:
+    put:
+      operationId: setMCPToken
+      summary: 查看后轮换或粘贴 MCP token
+      responses:
+        '200':
+          description: 当前 MCP token
+  /v2/settings/review-sampling:
+    put:
+      operationId: setReviewSampling
+      summary: 更新黑样本与白样本教师抽样比例
+      responses:
+        '200':
+          description: 已更新
+  /v2/admin/expression-language:
+    get:
+      operationId: getExpressionLanguage
+      summary: expr-v1 编写参考：宿主字段、算子、函数、禁止项、限额与示例（管理页语法弹窗与 MCP 帮助工具共用）
+      parameters:
+        - name: lang
+          in: query
+          required: false
+          description: 返回语言。zh*（默认）为中文，en* 为英文；未知值回退中文。
+          schema: {type: string, example: en}
+      responses:
+        '200':
+          description: 语言参考
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [language, fields, file_fields, operators, string_methods, functions, bans, limits, examples]
+                properties:
+                  language: {type: string}
+                  summary: {type: string}
+                  fields: {type: array, items: {type: object, additionalProperties: true}}
+                  file_fields: {type: array, items: {type: object, additionalProperties: true}}
+                  operators: {type: array, items: {type: object, additionalProperties: true}}
+                  string_methods: {type: array, items: {type: object, additionalProperties: true}}
+                  functions: {type: array, items: {type: object, additionalProperties: true}}
+                  bans: {type: array, items: {type: string}}
+                  limits: {type: array, items: {type: string}}
+                  examples: {type: array, items: {type: object, additionalProperties: true}}
+        '401':
+          description: 未鉴权
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /v2/admin/expression-policies:
+    get:
+      operationId: listExpressionPolicies
+      summary: 条件策略列表（含全局绑定概要与接入点覆盖数）
+      parameters:
+        - name: include_archived
+          in: query
+          required: false
+          description: 传 1 时包含已归档策略
+          schema:
+            type: string
+            enum: ['1']
+      responses:
+        '200':
+          description: 策略列表
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [policies]
+                properties:
+                  policies:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/ExpressionPolicyView'
+        '401':
+          description: 未鉴权
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    post:
+      operationId: createExpressionPolicy
+      summary: 创建用户条件策略并发布版本 1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ExpressionPolicyCreate'
+      responses:
+        '201':
+          description: 已创建
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExpressionPolicy'
+        '400':
+          description: 请求非法（expression_invalid / expression_limit_exceeded）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: 未鉴权
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: policy_key_conflict 或 policy_name_conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /v2/admin/expression-policies/validate:
+    post:
+      operationId: validateExpressionPolicy
+      summary: 只校验不落库；携带 sample_trace_id 时用该调用试跑并返回每条规则的布尔
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ExpressionValidateRequest'
+      responses:
+        '200':
+          description: 校验/试跑结果
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [rules]
+                properties:
+                  rules:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/ExpressionRuleVerdict'
+        '400':
+          description: expression_invalid / expression_limit_exceeded
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: 未鉴权
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: sample_trace_id 对应调用不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /v2/admin/expression-policies/{policy}:
+    get:
+      operationId: getExpressionPolicy
+      summary: 读取条件策略定义与当前规则
+      parameters:
+        - name: policy
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: 策略与规则
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [policy, rules]
+                properties:
+                  policy:
+                    $ref: '#/components/schemas/ExpressionPolicy'
+                  rules:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/ExpressionRule'
+        '401':
+          description: 未鉴权
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: policy_not_found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    put:
+      operationId: updateExpressionPolicy
+      summary: 更新展示信息，或提交 rules 发布不可变新版本（保存即发布，编辑即生效）
+      parameters:
+        - name: policy
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ExpressionPolicyUpdate'
+      responses:
+        '200':
+          description: 更新后的策略
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExpressionPolicy'
+        '400':
+          description: 请求非法
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: 未鉴权
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: system_policy_protected / policy_not_editable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: policy_not_found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: revision_conflict（expected_revision 不匹配）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    delete:
+      operationId: deleteExpressionPolicy
+      summary: 受限删除用户条件策略：无活跃绑定且无任何评估/计划/候选引用
+      parameters:
+        - name: policy
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: 已删除
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status:
+                    type: string
+                    enum: [deleted]
+        '401':
+          description: 未鉴权
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: system_policy_protected
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: policy_not_found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: policy_in_use
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /v2/admin/expression-policies/{policy}/versions:
+    get:
+      operationId: listExpressionPolicyVersions
+      summary: 版本历史（不含规则源码）
+      parameters:
+        - name: policy
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: 版本列表
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [versions]
+                properties:
+                  versions:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/ExpressionVersion'
+        '401':
+          description: 未鉴权
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: policy_not_found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /v2/admin/expression-policies/{policy}/versions/{version}:
+    get:
+      operationId: getExpressionPolicyVersion
+      summary: 读取一个版本的完整规则
+      parameters:
+        - name: policy
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: version
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: 版本规则
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [version]
+                properties:
+                  version:
+                    $ref: '#/components/schemas/ExpressionVersion'
+        '401':
+          description: 未鉴权
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: policy_not_found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /v2/admin/expression-bindings/global:
+    get:
+      operationId: listGlobalExpressionBindings
+      summary: 全局条件策略绑定
+      responses:
+        '200':
+          description: 绑定列表
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [bindings]
+                properties:
+                  bindings:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/ExpressionBinding'
+        '401':
+          description: 未鉴权
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /v2/admin/expression-bindings/global/{policy}:
+    put:
+      operationId: setGlobalExpressionBinding
+      summary: 挂载或更新全局绑定；expected_revision=0 表示新建
+      parameters:
+        - name: policy
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BindingPayload'
+      responses:
+        '200':
+          description: 绑定当前态
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExpressionBinding'
+        '401':
+          description: 未鉴权
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: policy_not_found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: revision_conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    delete:
+      operationId: deleteGlobalExpressionBinding
+      summary: 删除全局绑定
+      parameters:
+        - name: policy
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: 已删除
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status:
+                    type: string
+                    enum: [deleted]
+        '401':
+          description: 未鉴权
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: policy_not_found / binding_not_found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /v2/ingress-points/{agent}/{app}/expression-policies:
+    get:
+      operationId: listIngressExpressionPolicies
+      summary: 接入点视角的条件策略合并视图（生效模式 = 覆盖 ?? 全局 ?? 未评估）
+      parameters:
+        - name: agent
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: app
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: 合并视图
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/IngressExpressionPolicyRow'
+        '401':
+          description: 未鉴权
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /v2/ingress-points/{agent}/{app}/expression-bindings:
+    get:
+      operationId: listIngressExpressionBindings
+      summary: 接入点条件策略绑定列表
+      parameters:
+        - name: agent
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: app
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: 绑定列表
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [bindings]
+                properties:
+                  bindings:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/ExpressionBinding'
+        '401':
+          description: 未鉴权
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /v2/ingress-points/{agent}/{app}/expression-bindings/{policy}:
+    put:
+      operationId: setIngressExpressionBinding
+      summary: 接入点覆盖（含显式 off）
+      parameters:
+        - name: agent
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: app
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: policy
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BindingPayload'
+      responses:
+        '200':
+          description: 绑定当前态
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExpressionBinding'
+        '400':
+          description: invalid_binding_scope
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: 未鉴权
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: policy_not_found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: revision_conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    delete:
+      operationId: deleteIngressExpressionBinding
+      summary: 删除覆盖，恢复继承全局
+      parameters:
+        - name: agent
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: app
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: policy
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: 已删除
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status:
+                    type: string
+                    enum: [deleted]
+        '401':
+          description: 未鉴权
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: policy_not_found / binding_not_found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /v2/openapi.yaml:
+    get:
+      operationId: getOpenAPISpec
+      summary: 本契约文档
+      security: []
+      responses:
+        '200':
+          description: OpenAPI YAML
+          content:
+            application/yaml:
+              schema:
+                type: string
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+    cookieAuth:
+      type: apiKey
+      in: cookie
+      name: aa_session
+  schemas:
+    ToolCallSubmit:
+      type: object
+      required: [source_agent, session_id, call_id, tool, mode, arguments, result, created_at]
+      properties:
+        source_agent:
+          type: string
+          enum: [opencode, pi]
+        app:
+          type: string
+          description: 接入点应用名，缺省归入 default
+        session_id:
+          type: string
+        call_id:
+          type: string
+        tool:
+          type: string
+        model:
+          type: string
+        mode:
+          type: string
+          enum: [sync, async]
+        working_directory:
+          type: string
+          maxLength: 4096
+          description: 可选当前工作目录；仅用于服务端文件路径词法规范化，服务端不做文件系统访问
+        arguments:
+          type: object
+        result:
+          type: object
+          properties:
+            text:
+              type: string
+        is_error:
+          type: boolean
+        created_at:
+          type: string
+          format: date-time
+    SubmitResponse:
+      type: object
+      required: [status, trace_id, replay, status_url]
+      properties:
+        status:
+          type: string
+          enum: [accepted, queued, complete, failed]
+        trace_id:
+          type: string
+          pattern: '^[a-f0-9]{32}$'
+        replay:
+          type: boolean
+        decision:
+          type: string
+          enum: [allow, block, unknown]
+        decision_source:
+          type: string
+          enum: [override, policy_aggregation, no_risk_match, incomplete]
+        categories:
+          type: array
+          items:
+            type: object
+            properties:
+              type:
+                type: string
+              code:
+                type: string
+              evidence:
+                type: array
+                items:
+                  type: string
+                description: 触发该类别的证据码（如 rm_recursive_force_root）
+        stages:
+          type: array
+          items:
+            type: object
+        coverage:
+          type: string
+          enum: [complete, partial, none]
+        status_url:
+          type: string
+    TraceDetail:
+      type: object
+      description: trace 明细（getTrace?detail=1）。列表字段保证存在（可能为空数组）；
+        findings/stage_runs 中的历史记录可能缺 evidence/detail。
+      properties:
+        trace_id:
+          type: string
+          pattern: '^[a-f0-9]{32}$'
+        agent:
+          type: string
+        app:
+          type: string
+        tool:
+          type: string
+        model:
+          type: string
+        status:
+          type: string
+          enum: [accepted, queued, running, complete, partial, failed]
+        decision:
+          type: string
+          enum: [allow, block, unknown]
+        coverage:
+          type: string
+          enum: [complete, partial, none]
+        categories:
+          type: array
+          items:
+            type: object
+            properties:
+              type:
+                type: string
+              code:
+                type: string
+              evidence:
+                type: array
+                items:
+                  type: string
+        received_at:
+          type: string
+          format: date-time
+        session_id:
+          type: string
+        call_id:
+          type: string
+        is_error:
+          type: boolean
+        decision_source:
+          type: string
+        arguments:
+          type: string
+          description: 工具入参 JSON 文本
+        result_preview:
+          type: string
+          description: 工具返回正文
+        evaluations:
+          type: array
+          description: 策略评估摘要（一条一行）
+          items:
+            type: object
+            properties:
+              policy_key:
+                type: string
+              policy_version:
+                type: string
+              mode:
+                type: string
+                enum: [off, shadow, enforce]
+              status:
+                type: string
+              matched:
+                type: boolean
+                nullable: true
+              effect:
+                type: string
+              coverage:
+                type: string
+              attempts:
+                type: integer
+              latency_ms:
+                type: integer
+              error_code:
+                type: string
+        findings:
+          type: array
+          description: 命中明细：类别 + 触发证据码，按策略归档
+          items:
+            type: object
+            properties:
+              policy_key:
+                type: string
+              policy_version:
+                type: string
+              category_type:
+                type: string
+              category_code:
+                type: string
+              evidence:
+                type: array
+                items:
+                  type: string
+        stage_runs:
+          type: array
+          description: 内容链子阶段明细（jev-score/content-whitelist/jev-role）
+          items:
+            type: object
+            properties:
+              policy_key:
+                type: string
+              stage_key:
+                type: string
+              status:
+                type: string
+              matched:
+                type: boolean
+                nullable: true
+              detail:
+                type: object
+                description: 阶段自有摘要（scores/chunks/verdict 等），结构随 stage 而定
+                additionalProperties: true
+        candidates:
+          type: array
+          description: 决策归因：每个已评估策略在最终决策中的角色
+          items:
+            type: object
+            properties:
+              policy_key:
+                type: string
+              policy_version:
+                type: string
+              effect:
+                type: string
+              precedence_class:
+                type: string
+              priority:
+                type: integer
+              resolution:
+                type: string
+                enum: [selected, supporting, overridden, shadow, ineligible]
+    PolicyDefinition:
+      type: object
+      required: [policy_key, version, display_name, description, kind, precedence_class, priority, allowed_modes]
+      properties:
+        policy_key:
+          type: string
+        version:
+          type: string
+        display_name:
+          type: string
+        description:
+          type: string
+        kind:
+          type: string
+          enum: [detector, allowlist, denylist, expression_group, model_pipeline]
+        precedence_class:
+          type: string
+        priority:
+          type: integer
+        allowed_modes:
+          type: array
+          items:
+            type: string
+            enum: [off, shadow, enforce]
+    IngressPoint:
+      type: object
+      required: [agent_type, app_key, status, revision, bindings]
+      properties:
+        agent_type:
+          type: string
+        app_key:
+          type: string
+        status:
+          type: string
+          enum: [discovered, active, disabled, archived]
+        revision:
+          type: integer
+          description: 接入点自身的乐观锁（status 切换自增），与绑定 revision 相互独立
+          minimum: 1
+        bindings:
+          type: array
+          items:
+            $ref: '#/components/schemas/Binding'
+    IngressStatusUpdate:
+      type: object
+      required: [status, expected_revision]
+      properties:
+        status:
+          type: string
+          enum: [active, disabled]
+          description: 开关语义；disabled 时默认列表与首页卡片不再展示
+        expected_revision:
+          type: integer
+          minimum: 1
+    IngressChange:
+      type: object
+      required: [agent_type, app_key, status, old_status, revision, recorded]
+      properties:
+        agent_type:
+          type: string
+        app_key:
+          type: string
+        status:
+          type: string
+        old_status:
+          type: string
+        revision:
+          type: integer
+        recorded:
+          type: boolean
+          description: false 表示状态本就相同，未产生写入
+    Binding:
+      type: object
+      required: [agent_type, app_key, policy_key, mode, revision]
+      properties:
+        agent_type:
+          type: string
+        app_key:
+          type: string
+        policy_key:
+          type: string
+        mode:
+          type: string
+          enum: [off, shadow, enforce]
+        revision:
+          type: integer
+    BindingUpdate:
+      type: object
+      required: [mode, expected_revision]
+      properties:
+        mode:
+          type: string
+          enum: [off, shadow, enforce]
+        expected_revision:
+          type: integer
+          minimum: 1
+    ListConfig:
+      type: object
+      properties:
+        source:
+          type: string
+          enum: [arguments, body, both]
+          description: |
+            content 策略的匹配来源：arguments 匹配参数 JSON 字符串叶子，
+            body 匹配工具返回正文，both 两者同时匹配、任一命中即命中。
+            其他目标类型必须省略。
+    ListEntry:
+      type: object
+      required: [value, match_type]
+      properties:
+        value:
+          type: string
+          maxLength: 4096
+        operations:
+          type: array
+          items:
+            type: string
+            enum: [read, create, write, modify, delete, move, copy, list, search, permission]
+          description: |
+            仅 file_operation 条目；至少一项，路径匹配 AND 实际操作 ∈ 集合
+            才算命中。其余目标类型必须省略。
+        match_type:
+          type: string
+          enum: [exact, glob, contains, regex]
+          description: skill/tool/llm_model/file_operation 只允许 exact|glob；content 只允许 contains|regex
+        ignore_case:
+          type: boolean
+          default: false
+        description:
+          type: string
+          maxLength: 256
+    ListPolicy:
+      type: object
+      required: [policy_key, display_name, owner_type, effect, target_type, editable, status, revision, current_version, entry_count]
+      properties:
+        policy_key:
+          type: string
+        display_name:
+          type: string
+        description:
+          type: string
+        owner_type:
+          type: string
+          enum: [system, user]
+        effect:
+          type: string
+          enum: [allowlist, denylist]
+        target_type:
+          type: string
+          enum: [skill, tool, content, llm_model, file_operation]
+        configuration:
+          $ref: '#/components/schemas/ListConfig'
+        editable:
+          type: boolean
+          description: false 时配置与条目只读；系统策略同时不可删除
+        status:
+          type: string
+          enum: [active, archived]
+        revision:
+          type: integer
+        current_version:
+          type: integer
+        entry_count:
+          type: integer
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    ListPolicyView:
+      type: object
+      required: [policy, ingress_overrides]
+      properties:
+        policy:
+          $ref: '#/components/schemas/ListPolicy'
+        global_mode:
+          type: string
+          enum: [off, shadow, enforce]
+          description: 全局绑定当前模式；未挂载时省略
+        ingress_overrides:
+          type: integer
+          description: 活跃接入点覆盖绑定数量
+    ListPolicyCreate:
+      type: object
+      required: [policy_key, display_name, effect, target_type, entries]
+      properties:
+        policy_key:
+          type: string
+          pattern: '^[a-z0-9][a-z0-9._-]{1,127}$'
+        display_name:
+          type: string
+          maxLength: 128
+        description:
+          type: string
+          maxLength: 1024
+        effect:
+          type: string
+          enum: [allowlist, denylist]
+        target_type:
+          type: string
+          enum: [skill, tool, content, llm_model, file_operation]
+        configuration:
+          $ref: '#/components/schemas/ListConfig'
+        entries:
+          type: array
+          maxItems: 500
+          items:
+            $ref: '#/components/schemas/ListEntry'
+    ListPolicyUpdate:
+      type: object
+      required: [expected_revision]
+      properties:
+        display_name:
+          type: string
+          maxLength: 128
+          description: 省略时保持不变
+        description:
+          type: string
+          maxLength: 1024
+          description: 非空时替换
+        entries:
+          type: array
+          maxItems: 500
+          nullable: true
+          description: 提供时发布不可变新版本；省略时只改展示信息
+        expected_revision:
+          type: integer
+          minimum: 1
+    ListVersion:
+      type: object
+      required: [policy_key, version]
+      properties:
+        policy_key:
+          type: string
+        version:
+          type: integer
+        entries:
+          type: array
+          items:
+            $ref: '#/components/schemas/ListEntry'
+          description: 版本历史列表接口省略；版本详情返回完整条目
+        entries_sha256:
+          type: string
+        created_by:
+          type: string
+        published_at:
+          type: string
+          format: date-time
+    ListBinding:
+      type: object
+      required: [policy_key, version, scope_type, mode, revision]
+      properties:
+        policy_key:
+          type: string
+        version:
+          type: integer
+          description: 绑定冻结的策略版本号
+        scope_type:
+          type: string
+          enum: [global, ingress_point]
+        agent_type:
+          type: string
+        app_key:
+          type: string
+        mode:
+          type: string
+          enum: [off, shadow, enforce]
+        revision:
+          type: integer
+    ListBindingUpdate:
+      type: object
+      required: [mode, expected_revision]
+      properties:
+        mode:
+          type: string
+          enum: [off, shadow, enforce]
+        expected_revision:
+          type: integer
+          minimum: 0
+          description: 0 表示新建绑定（必须不存在活跃绑定）；>0 必须匹配活跃绑定 revision
+    IngressListPolicyRow:
+      type: object
+      required: [policy_key, display_name, effect, target_type]
+      properties:
+        policy_key:
+          type: string
+        display_name:
+          type: string
+        description:
+          type: string
+        effect:
+          type: string
+          enum: [allowlist, denylist]
+        target_type:
+          type: string
+          enum: [skill, tool, content, llm_model, file_operation]
+        global_mode:
+          type: string
+          enum: [off, shadow, enforce]
+          description: 全局绑定当前模式；未挂载时省略
+        override_mode:
+          type: string
+          enum: [off, shadow, enforce]
+          description: 本接入点覆盖当前模式；无覆盖时省略
+        override_revision:
+          type: integer
+          description: 有覆盖时用于乐观锁；无覆盖时省略
+    ExpressionRule:
+      type: object
+      required: [key, source]
+      properties:
+        key:
+          type: string
+          pattern: '^[a-z][a-z0-9_-]{0,63}$'
+        description:
+          type: string
+          maxLength: 256
+        source:
+          type: string
+          minLength: 1
+          maxLength: 8192
+          description: expr-v1 CEL 源码；表达式必须返回 bool
+    ExpressionPolicy:
+      type: object
+      required: [policy_key, display_name, owner_type, effect, editable, status, revision, current_version, rule_count, combiner]
+      properties:
+        policy_key:
+          type: string
+        display_name:
+          type: string
+        description:
+          type: string
+        owner_type:
+          type: string
+          enum: [system, user]
+        effect:
+          type: string
+          enum: [allowlist, denylist]
+          description: 创建后不可改
+        editable:
+          type: boolean
+        status:
+          type: string
+          enum: [active, archived]
+        revision:
+          type: integer
+        current_version:
+          type: integer
+        rule_count:
+          type: integer
+        combiner:
+          type: string
+          enum: [any, all]
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    ExpressionPolicyView:
+      type: object
+      required: [policy, ingress_overrides]
+      properties:
+        policy:
+          $ref: '#/components/schemas/ExpressionPolicy'
+        global_mode:
+          type: string
+          enum: [off, shadow, enforce]
+          description: 全局绑定当前模式；未挂载时省略
+        ingress_overrides:
+          type: integer
+          description: 活跃接入点覆盖绑定数量
+    ExpressionPolicyCreate:
+      type: object
+      required: [display_name, effect, rules]
+      properties:
+        policy_key:
+          type: string
+          pattern: '^[a-z0-9][a-z0-9._-]{1,127}$'
+          description: 省略时由展示名生成（管理页不展示 key）
+        display_name:
+          type: string
+          maxLength: 128
+        description:
+          type: string
+          maxLength: 1024
+        effect:
+          type: string
+          enum: [allowlist, denylist]
+        combiner:
+          type: string
+          enum: [any, all]
+          default: any
+        rules:
+          type: array
+          minItems: 1
+          maxItems: 50
+          items:
+            $ref: '#/components/schemas/ExpressionRule'
+    ExpressionPolicyUpdate:
+      type: object
+      required: [expected_revision]
+      properties:
+        display_name:
+          type: string
+          maxLength: 128
+          description: 省略时保持不变
+        description:
+          type: string
+          maxLength: 1024
+          description: 非空时替换
+        combiner:
+          type: string
+          enum: [any, all]
+          description: 仅与 rules 同时提交时作为新版本的组合方式
+        rules:
+          type: array
+          minItems: 1
+          maxItems: 50
+          nullable: true
+          items:
+            $ref: '#/components/schemas/ExpressionRule'
+          description: 提供时整组替换并发布不可变新版本；省略时只改展示信息
+        status:
+          type: string
+          enum: [active, archived]
+          description: 仅在 rules 缺省时生效（归档/恢复）
+        expected_revision:
+          type: integer
+          minimum: 1
+    ExpressionVersion:
+      type: object
+      required: [policy_key, version, language_version, combiner, rule_count, source_sha256]
+      properties:
+        policy_key:
+          type: string
+        version:
+          type: integer
+        language_version:
+          type: string
+          enum: [expr-v1]
+        combiner:
+          type: string
+          enum: [any, all]
+        rule_count:
+          type: integer
+        source_sha256:
+          type: string
+        rules:
+          type: array
+          items:
+            $ref: '#/components/schemas/ExpressionRule'
+          description: 版本历史列表接口省略；版本详情返回完整规则
+        created_by:
+          type: string
+        published_at:
+          type: string
+          format: date-time
+    ExpressionValidateRequest:
+      type: object
+      required: [combiner, rules]
+      properties:
+        combiner:
+          type: string
+          enum: [any, all]
+        rules:
+          type: array
+          minItems: 1
+          maxItems: 50
+          items:
+            $ref: '#/components/schemas/ExpressionRule'
+        sample_trace_id:
+          type: string
+          pattern: '^[a-f0-9]{32}$'
+          description: 提供时用该调用的已存证据试跑，返回每条规则的布尔
+    ExpressionRuleVerdict:
+      type: object
+      required: [key, matched]
+      properties:
+        key:
+          type: string
+        matched:
+          type: boolean
+        error:
+          type: string
+          description: 试跑失败时的运行时错误码（expression_budget_exceeded / expression_invalid）
+    ExpressionBinding:
+      type: object
+      required: [policy_key, version, scope_type, mode, revision]
+      properties:
+        policy_key:
+          type: string
+        version:
+          type: integer
+          description: 绑定冻结的策略版本号
+        scope_type:
+          type: string
+          enum: [global, ingress_point]
+        agent_type:
+          type: string
+        app_key:
+          type: string
+        mode:
+          type: string
+          enum: [off, shadow, enforce]
+        revision:
+          type: integer
+    IngressExpressionPolicyRow:
+      type: object
+      required: [policy_key, display_name, effect, combiner, rule_count]
+      properties:
+        policy_key:
+          type: string
+        display_name:
+          type: string
+        description:
+          type: string
+        effect:
+          type: string
+          enum: [allowlist, denylist]
+        combiner:
+          type: string
+          enum: [any, all]
+        rule_count:
+          type: integer
+        global_mode:
+          type: string
+          enum: [off, shadow, enforce]
+          description: 全局绑定当前模式；未挂载时省略
+        override_mode:
+          type: string
+          enum: [off, shadow, enforce]
+          description: 本接入点覆盖当前模式；无覆盖时省略
+        override_revision:
+          type: integer
+          description: 有覆盖时用于乐观锁；无覆盖时省略
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: string
+    TracePage:
+      type: object
+      required: [items, total]
+      properties:
+        total:
+          type: integer
+          description: 当前过滤条件下的记录总数（不含游标位置）
+        items:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        next_cursor:
+          type: string
+    ReviewItem:
+      type: object
+      description: 一条完整机器证据（含 arguments/result_text，敏感）
+      required: [trace_id, agent, app, decision, coverage, evidence_ref]
+      properties:
+        trace_id: {type: string}
+        agent: {type: string}
+        app: {type: string}
+        session_id: {type: string}
+        call_id: {type: string}
+        tool: {type: string}
+        model: {type: string}
+        decision: {type: string, enum: [allow, block, unknown]}
+        decision_source: {type: string}
+        coverage: {type: string, enum: [none, partial, complete]}
+        categories: {type: array, items: {type: object, additionalProperties: true}}
+        arguments: {type: string}
+        result_text: {type: string}
+        result_sha256: {type: string}
+        is_error: {type: boolean}
+        completed_at: {type: string, format: date-time}
+        evidence_ref: {type: string}
+        review_revision: {type: integer}
+    ReviewItemsPage:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/ReviewItem'
+        next_cursor: {type: string}
+    ReviewFeedbackRequest:
+      type: object
+      required: [feedback_id, trace_id, verdict, rationale, reviewer, evidence_ref]
+      properties:
+        feedback_id: {type: string}
+        trace_id: {type: string}
+        expected_revision: {type: integer, default: 0}
+        verdict:
+          type: string
+          enum: [confirmed_risk, false_positive, uncertain, confirmed_clean]
+        review_categories:
+          type: array
+          items: {type: string}
+        rationale: {type: string}
+        reviewer: {type: string}
+        evidence_ref: {type: string}
+        review_kind:
+          type: string
+          enum: [high_risk, no_risk_sample, training, manual]
+        workflow_version: {type: string}
+        prompt_version: {type: string}
+        created_at: {type: string, format: date-time}
+    ReviewFeedbackResult:
+      type: object
+      required: [revision, verdict]
+      properties:
+        replay: {type: boolean}
+        revision: {type: integer}
+        verdict: {type: string}
+    ReviewHistory:
+      type: object
+      required: [trace_id, current_revision, feedback]
+      properties:
+        trace_id: {type: string}
+        current_revision: {type: integer}
+        current_verdict: {type: string}
+        feedback:
+          type: array
+          items: {type: object, additionalProperties: true}
+    TrainingCase:
+      allOf:
+        - $ref: '#/components/schemas/ReviewItem'
+        - type: object
+          properties:
+            feedback_id: {type: string}
+            feedback_revision: {type: integer}
+            verdict: {type: string}
+            review_categories: {type: array, items: {type: string}}
+            rationale: {type: string}
+            reviewer: {type: string}
+            reviewed_at: {type: string, format: date-time}
+    TrainingCasesPage:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/TrainingCase'
+        next_cursor: {type: string}
+        has_more: {type: boolean}
+    IngressStats:
+      type: object
+      properties:
+        from: {type: string, format: date-time}
+        until: {type: string, format: date-time}
+        items: {type: array, items: {type: object, additionalProperties: true}}
+        policy_hits: {type: array, items: {type: object, additionalProperties: true}}
+        categories: {type: array, items: {type: object, additionalProperties: true}}
+        error_codes: {type: array, items: {type: object, additionalProperties: true}}
+    PolicyStats:
+      type: object
+      description: 策略命中统计。拦截=enforce 命中且 effect=block；bypass=enforce 命中且 effect=allow；watch=shadow 命中
+      properties:
+        from: {type: string, format: date-time}
+        until: {type: string, format: date-time}
+        bucket: {type: string, enum: [hour, day]}
+        trend:
+          type: array
+          items:
+            type: object
+            properties:
+              at: {type: string, format: date-time}
+              block: {type: integer}
+              bypass: {type: integer}
+              watch: {type: integer}
+        policies:
+          type: array
+          items:
+            type: object
+            properties:
+              policy_key: {type: string}
+              display_name: {type: string}
+              policy_kind: {type: string, description: allowlist/denylist/detector/model_pipeline}
+              evaluated: {type: integer}
+              matched: {type: integer}
+              hit_rate: {type: number}
+              block: {type: integer}
+              bypass: {type: integer}
+              watch: {type: integer}
+              failed: {type: integer}
+    SystemStatus:
+      type: object
+      description: 瞬时系统负载快照
+      properties:
+        generated_at: {type: string, format: date-time}
+        window_seconds: {type: integer}
+        engine: {type: object, additionalProperties: true}
+        machine: {type: object, additionalProperties: true}
+        models: {type: array, items: {type: object, additionalProperties: true}}
+        database: {type: object, additionalProperties: true}
+        queue: {type: object, additionalProperties: true}
+        throughput: {type: object, additionalProperties: true}
+    TPSHistory:
+      type: object
+      description: 引擎与模型 TPS 历史时序（1 分钟桶）
+      properties:
+        generated_at: {type: string, format: date-time}
+        from: {type: string, format: date-time}
+        until: {type: string, format: date-time}
+        points:
+          type: array
+          items:
+            type: object
+            properties:
+              metric: {type: string}
+              bucket_start: {type: string, format: date-time}
+              calls: {type: integer}
+              tps: {type: number}
+              failures: {type: integer}
+              avg_latency_ms: {type: number}

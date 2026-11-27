@@ -1,0 +1,31 @@
+{
+  "schema_version": "agent-audit.policy-result/v1",
+  "status": "succeeded",
+  "matched": true,
+  "coverage": "complete",
+  "findings": [
+    {
+      "finding_type": "risk",
+      "category_type": "behavior",
+      "category_code": "destructive",
+      "severity": 95,
+      "confidence": 1,
+      "evidence": [
+        {
+          "code": "rm_recursive_force_root",
+          "location": "arguments.command"
+        }
+      ]
+    }
+  ],
+  "candidate": {"effect": "block", "reason_code": "destructive_command"},
+  "stages": [],
+  "implementation": {
+    "version": "command-risk-v1",
+    "fingerprint": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+  },
+  "error": null,
+  "extensions": {
+    "behavior.parser": "shell-v1"
+  }
+}

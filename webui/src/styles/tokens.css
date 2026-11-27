@@ -1,0 +1,83 @@
+:root {
+  --app-bg: #f0f2f5;
+  --app-surface: #ffffff;
+  --app-surface-muted: #fafafa;
+  --app-surface-subtle: #fafcff;
+  --app-text: #303133;
+  --app-text-strong: #1f2f3d;
+  --app-text-secondary: #606266;
+  --app-text-muted: #646b76;
+  --app-text-placeholder: #757575;
+  --app-border: #dcdfe6;
+  --app-card-border: #e4e7ed;
+  --app-divider: #ebeef5;
+  --app-primary: #409eff;
+  --app-primary-soft: #ecf5ff;
+  --app-primary-border: #d9ecff;
+  --app-primary-hover: #f2f6fc;
+  --app-danger: #f56c6c;
+  --app-danger-soft: #fef0f0;
+  --app-danger-border: #fde2e2;
+  --app-danger-icon: #fde2e2;
+  --app-danger-hover: #fbc4c4;
+  --app-risk-surface: #fffcfc;
+  --app-warning: #e6a23c;
+  --app-warning-soft: #fdf6ec;
+  --app-warning-border: #faecd8;
+  --app-success: #67c23a;
+  --app-success-soft: #f0f9eb;
+  --app-success-border: #e1f3d8;
+  --app-info-soft: #f4f4f5;
+  --app-info-border: #e9e9eb;
+  /* Tag 文字色：同族深色（EP dark-2），12px 小字在淡底上的可读性优于基色 */
+  --app-tag-primary-text: #2b62b3;
+  --app-tag-success-text: #3d7a21;
+  --app-tag-warning-text: #8f5f1d;
+  --app-tag-danger-text: #a03c3c;
+  --app-tag-info-text: #5c5f63;
+  --app-code-bg: #f8f9fa;
+  --app-code-text: #24292e;
+  --app-chart-role: #b37feb;
+  --app-chart-role-fail: #f78989;
+  --app-shadow-sm: 0 1px 3px rgba(0, 21, 41, 0.04);
+  --app-shadow-card: 0 1px 3px rgba(0, 0, 0, 0.04);
+  --app-shadow-hover: 0 4px 12px rgba(0, 0, 0, 0.08);
+  --app-font-family: "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", "Microsoft YaHei", "Source Han Sans SC", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --app-mono-family: "JetBrains Mono", "SF Mono", Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+  --app-fs-caption: 12px;
+  --app-fs-label: 13px;
+  --app-fs-body: 14px;
+  --app-fs-card-title: 15px;
+  --app-fs-detail-title: 18px;
+  --app-fs-page-title: 20px;
+  --app-fs-metric-sm: 22px;
+  --app-fs-metric: 26px;
+  --app-fw-regular: 400;
+  --app-fw-medium: 500;
+  --app-fw-semibold: 600;
+  --app-fw-bold: 700;
+  --app-space-1: 4px;
+  --app-space-2: 8px;
+  --app-space-3: 12px;
+  --app-space-4: 16px;
+  --app-space-5: 20px;
+  --app-space-6: 24px;
+  --app-space-8: 32px;
+  --app-space-10: 40px;
+  --app-radius-sm: 4px;
+  --app-radius: 6px;
+  --app-radius-md: 8px;
+  --app-sidebar-width: 220px;
+  --app-sidebar-collapsed: 64px;
+  --app-topbar-height: 54px;
+  --app-brand-height: 56px;
+  --app-page-max: 1360px;
+  --app-lh-tight: 1.3;
+  --app-lh-body: 1.7;
+}
+
+/* 英文界面：拉丁字形优先，正文行高按西文收紧；中文规则保持不变。 */
+html[lang="en"] {
+  --app-font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+  --app-lh-body: 1.6;
+}

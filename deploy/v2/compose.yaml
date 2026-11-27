@@ -1,0 +1,26 @@
+# Agent Audit OSS Lite — Optional single-container Docker Compose
+# Uses embedded SQLite (zero external database required).
+
+services:
+  agent-audit:
+    build:
+      context: ../..
+      dockerfile: deploy/v2/Dockerfile
+    ports:
+      - "127.0.0.1:${AGENT_AUDIT_PORT:-8767}:8767"
+    environment:
+      AGENT_AUDIT_LISTEN: "0.0.0.0:8767"
+      AGENT_AUDIT_DB: "/data/audit.db"
+      # Disable --no-auth when binding 0.0.0.0 inside container; configure admin password in WebUI.
+      AGENT_AUDIT_NO_AUTH: "0"
+      AGENT_AUDIT_API_TOKEN: "${AGENT_AUDIT_API_TOKEN:-}"
+      # Optional: connect to a cloud or self-hosted sensitive-content API.
+      AGENT_AUDIT_SENSITIVE_URL: "${AGENT_AUDIT_SENSITIVE_URL:-}"
+      AGENT_AUDIT_SENSITIVE_API_KEY: "${AGENT_AUDIT_SENSITIVE_API_KEY:-}"
+    volumes:
+      - agent_audit_data:/data
+    restart: unless-stopped
+    mem_limit: 256m
+
+volumes:
+  agent_audit_data:
