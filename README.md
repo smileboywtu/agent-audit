@@ -8,12 +8,20 @@ Zero external database, zero Docker required, sub-millisecond Shell AST blocking
 
 ![Agent Audit Demo](assets/demo.gif)
 
+## WebUI Preview
+
+| Dashboard Overview | High-Risk Blocked Calls | Trace Detail & One-Time Allow |
+| :---: | :---: | :---: |
+| ![Dashboard Overview](assets/screenshots/01-dashboard.png) | ![High-Risk Blocked Calls](assets/screenshots/02-high-risk.png) | ![Trace Detail](assets/screenshots/03-trace-detail.png) |
+| **Ingress Policy Bindings** | **List & CEL Policy Management** | **Policy Hit Monitor** |
+| ![Ingress Policy Bindings](assets/screenshots/04-ingress.png) | ![Policy Management](assets/screenshots/05-policies.png) | ![Policy Monitor](assets/screenshots/06-policy-monitor.png) |
+
 ---
 
 ## Features
 
 - **Single Static Binary (`CGO_ENABLED=0`)**: Embedded SQLite (`~/.agent-audit/audit.db`, `0600`) and embedded bilingual (`en` / `zh-CN`) WebUI. No PostgreSQL or Docker required.
-- **Sub-Millisecond Behavior Risk Engine (`command-risk-v4`)**: Deterministic Shell AST analyzer catches destructive commands (`rm -rf /`), remote code execution (`curl ... | sh`), reverse shells, privilege escalation, and credential access in < 1 ms.
+- **Sub-Millisecond Behavior Risk Engine (`command-risk-v4`)**: Deterministic Shell AST analyzer catches destructive commands (`rm -rf /`), remote code execution (`curl ... | sh`), reverse shells, privilege escalation, and credential access in < 1 ms. See **[RULES.md](RULES.md)** for the full rule catalog and sensitive-file boundaries.
 - **Custom Policies (`off | shadow | enforce`)**:
   - **List policies**: Allowlists / denylists across `tool`, `skill`, `content`, `llm_model`, and `file_operation` targets.
   - **CEL expression policies (`expr-v1`)**: Fine-grained rules with built-in syntax reference and dry-run testing.

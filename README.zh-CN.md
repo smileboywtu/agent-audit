@@ -8,12 +8,20 @@
 
 ![Agent Audit 演示](assets/demo.gif)
 
+## WebUI 界面预览
+
+| 审核概况（Dashboard） | 高风险拦截列表 | 审核详情与单次放行 |
+| :---: | :---: | :---: |
+| ![审核概况](assets/screenshots/01-dashboard.png) | ![高风险拦截](assets/screenshots/02-high-risk.png) | ![审核详情](assets/screenshots/03-trace-detail.png) |
+| **接入点策略绑定** | **名单与 CEL 策略管理** | **策略命中监控** |
+| ![接入点策略](assets/screenshots/04-ingress.png) | ![策略管理](assets/screenshots/05-policies.png) | ![策略监控](assets/screenshots/06-policy-monitor.png) |
+
 ---
 
 ## 功能特点
 
 - **单文件静态二进制（`CGO_ENABLED=0`）**：内置纯 Go SQLite（`~/.agent-audit/audit.db`，`0600` 权限）与内置中英双语 WebUI，无需 PostgreSQL 和 Docker，开箱即用。
-- **毫秒级行为风险引擎（`command-risk-v4`）**：基于 Shell AST 的确定性检测，1 毫秒内识别破坏性删除（`rm -rf /`）、远程代码执行（`curl ... | sh`）、反弹 Shell、权限提升与凭据读取。
+- **毫秒级行为风险引擎（`command-risk-v4`）**：基于 Shell AST 的确定性检测，1 毫秒内识别破坏性删除（`rm -rf /`）、远程代码执行（`curl ... | sh`）、反弹 Shell、权限提升与凭据读取。完整拦截清单与敏感文件边界见 **[RULES.zh-CN.md](RULES.zh-CN.md)**。
 - **灵活的本地策略体系（`off | shadow | enforce`）**：
   - **黑白名单策略**：支持 `tool`、`skill`、`content`、`llm_model`、`file_operation` 五个维度与全局/接入点覆盖；
   - **CEL 条件表达式策略（`expr-v1`）**：支持精细条件组合、内置语法参考与历史记录试跑。
