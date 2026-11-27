@@ -163,6 +163,46 @@ agent-audit allow --uses 3 --ttl 10m <id>  # 自定义次数与有效期
 
 ---
 
+## 通过 MCP 管理风控规则与黑白名单
+
+`agent-audit serve` 默认同时启动内置 **MCP Streamable HTTP** 服务（`http://127.0.0.1:8769/mcp`，仅限回环地址；可通过 `--mcp-listen` 或 `config.yaml` 的 `mcp_listen` 修改，设为 `off` 关闭）。接入后，你可以直接用自然语言让 Coding Agent 帮你查审计日志、增删改黑白名单、编写并校验 CEL 条件策略、切换绑定模式。
+
+### 1. 获取 MCP Token 并接入客户端
+
+在 WebUI「系统设置 → **MCP token**」生成/复制 token（或在 `~/.agent-audit/config.yaml` 预设 `mcp_token`），然后配置到支持 Streamable HTTP 的 MCP 客户端（如 Claude Code / Cursor / OpenCode）：
+
+```json
+{
+  "mcpServers": {
+    "agent-audit": {
+      "type": "http",
+      "url": "http://127.0.0.1:8769/mcp",
+      "headers": {
+        "Authorization": "Bearer <你的-MCP-token>"
+      }
+    }
+  }
+}
+```
+
+### 2. 内置 MCP 工具清单
+
+| 功能域 | 工具名 |
+|---|---|
+| **黑白名单策略管理** | `audit_policy_list`、`audit_policy_get`、`audit_policy_create`、`audit_policy_update`、`audit_policy_archive`、`audit_binding_list`、`audit_binding_set` |
+| **CEL 条件策略管理（`expr-v1`）** | `audit_expression_help`（语法参考）、`audit_expression_policy_validate`（编译校验与试跑）、`audit_expression_policy_list`、`audit_expression_policy_get`、`audit_expression_policy_create`、`audit_expression_policy_update`、`audit_expression_policy_archive`、`audit_expression_binding_list`、`audit_expression_binding_set` |
+| **审计记录与接入点查询（只读）** | `audit_trace_search`、`audit_trace_get`、`audit_ingress_list`、`audit_ingress_stats` |
+
+### 3. 自然语言操作示例
+
+- *“帮我新建一条 `file_operation` 黑名单，禁止读取 `**/.env` 和 `**/*.pem`，并全局绑定为 `enforce`。”*
+- *“先看下 `audit_expression_help`，再帮我写一条 CEL 规则拦截访问 `prod.internal` 的 `bash` 命令，校验通过后以 `shadow` 模式上线。”*
+- *“查一下最近 10 条被拦截的审计记录，总结下主要命中了哪些规则。”*
+
+> **安全边界**：MCP 写操作全部带 `expected_revision` 乐观锁，只支持归档（不提供物理删除），且**刻意不暴露单次放行（`allow`）接口**，避免被审计的 Agent 自我放行。
+
+---
+
 ## 云端敏感内容检测 API 接入（即将开放）
 
 未配置敏感内容检测地址时，`sensitive-content` 策略默认保持关闭（`off`），不会产生虚假安全感。

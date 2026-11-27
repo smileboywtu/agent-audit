@@ -163,6 +163,46 @@ Or click **Allow once** on the trace detail page in the WebUI (`http://127.0.0.1
 
 ---
 
+## Managing Policies via MCP
+
+`agent-audit serve` runs a built-in **MCP Streamable HTTP** server on `http://127.0.0.1:8769/mcp` (loopback-only, configurable via `--mcp-listen` or `mcp_listen` in `config.yaml`, pass `off` to disable). You can connect your AI Coding Agent to it and manage allowlists, denylists, CEL rules, and bindings in natural language.
+
+### 1. Configure MCP Token & Client
+
+Generate or copy your **MCP token** in the WebUI (`/system/settings` → **MCP token**) or set `mcp_token` in `~/.agent-audit/config.yaml`, then add the server to your MCP client (e.g. Claude Code / Cursor / OpenCode):
+
+```json
+{
+  "mcpServers": {
+    "agent-audit": {
+      "type": "http",
+      "url": "http://127.0.0.1:8769/mcp",
+      "headers": {
+        "Authorization": "Bearer <your-mcp-token>"
+      }
+    }
+  }
+}
+```
+
+### 2. Built-in MCP Tools
+
+| Domain | Tools |
+|---|---|
+| **List Policies** | `audit_policy_list`, `audit_policy_get`, `audit_policy_create`, `audit_policy_update`, `audit_policy_archive`, `audit_binding_list`, `audit_binding_set` |
+| **CEL Expression Policies (`expr-v1`)** | `audit_expression_help`, `audit_expression_policy_validate`, `audit_expression_policy_list`, `audit_expression_policy_get`, `audit_expression_policy_create`, `audit_expression_policy_update`, `audit_expression_policy_archive`, `audit_expression_binding_list`, `audit_expression_binding_set` |
+| **Traces & Ingresses (Read-Only)** | `audit_trace_search`, `audit_trace_get`, `audit_ingress_list`, `audit_ingress_stats` |
+
+### 3. Example Prompts
+
+- *"Create a `file_operation` denylist blocking `read` on `**/.env` and `**/*.pem`, and bind it globally in `enforce` mode."*
+- *"Call `audit_expression_help`, write a CEL denylist blocking `bash` commands targeting `prod.internal`, validate it, and bind it in `shadow` mode."*
+- *"Search recent blocked traces and explain which rules matched."*
+
+> **Safety boundary**: MCP write tools use optimistic locking (`expected_revision`), only allow archiving (never hard-deleting), and deliberately exclude one-time `allow` grants.
+
+---
+
 ## Optional Cloud Sensitive-Content API (Coming Soon)
 
 By default, `sensitive-content` is set to `off` when no sensitive-content endpoint is configured.
