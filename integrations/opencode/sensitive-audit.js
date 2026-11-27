@@ -166,6 +166,36 @@ function workingDirectory() {
   }
 }
 
+function applyRedactedOutput(output, replacement) {
+  if (!output || typeof output !== "object") return
+  if (typeof output.output === "string") {
+    output.output = replacement
+    return
+  }
+  if (Array.isArray(output.content)) {
+    let replaced = false
+    const next = []
+    for (const block of output.content) {
+      if (block && typeof block === "object" && block.type === "text") {
+        if (!replaced) {
+          next.push({ ...block, text: replacement })
+          replaced = true
+        }
+        continue
+      }
+      next.push(block)
+    }
+    if (!replaced) next.push({ type: "text", text: replacement })
+    output.content = next
+  }
+}
+
+function resolveSensitiveAction(env) {
+  const raw = String(env?.AGENT_AUDIT_SENSITIVE_ACTION ?? "").trim().toLowerCase()
+  if (raw === "mask" || raw === "block") return raw
+  return ""
+}
+
 function createAuditSubmitter(options = {}) {
   const env = options.env ?? process.env
   const fetchFn = options.fetchFn ?? fetch
@@ -173,7 +203,13 @@ function createAuditSubmitter(options = {}) {
   const warn = options.warn ?? (() => {})
   const url = env.AGENT_AUDIT_URL || DEFAULT_URL
   const tokenFile = env.AGENT_AUDIT_TOKEN_FILE || DEFAULT_TOKEN_FILE
-  const timeoutMs = positiveInteger(env.AGENT_AUDIT_TIMEOUT_MS, DEFAULT_TIMEOUT_MS, 5_000)
+  const sensitiveAction = resolveSensitiveAction(env)
+  const syncMode = sensitiveAction === "mask" || sensitiveAction === "block"
+  const timeoutMs = positiveInteger(
+    env.AGENT_AUDIT_TIMEOUT_MS,
+    syncMode ? 10_000 : DEFAULT_TIMEOUT_MS,
+    syncMode ? 30_000 : 5_000,
+  )
   let cachedToken = ""
   let cachedMtimeMs = -1
   let cachedSize = -1
@@ -216,7 +252,7 @@ function createAuditSubmitter(options = {}) {
           call_id: input.callID,
           tool: input.tool,
           model: model || undefined,
-          mode: "async",
+          mode: syncMode ? "sync" : "async",
           working_directory: workingDirectory(),
           arguments: safeJSON(input.args),
           result: { text: normalizeResult(output).text },
@@ -228,6 +264,19 @@ function createAuditSubmitter(options = {}) {
       if (response.status !== 200 && response.status !== 202) {
         warning(`http_${response.status}`)
         return false
+      }
+      if (syncMode && typeof response.json === "function") {
+        try {
+          const parsed = await response.json()
+          if (parsed?.redacted && typeof parsed.safe_content === "string" && parsed.safe_content) {
+            const replacement = sensitiveAction === "block"
+              ? `[agent-audit] blocked sensitive tool output (trace=${String(parsed.trace_id || "").slice(0, 8)})`
+              : parsed.safe_content
+            applyRedactedOutput(output, replacement)
+          }
+        } catch {
+          // fail-open on response parse error
+        }
       }
       return true
     } catch (error) {

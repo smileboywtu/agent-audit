@@ -141,6 +141,34 @@ export function workingDirectory(): string | undefined {
 	}
 }
 
+function resolveSensitiveAction(env: NodeJS.ProcessEnv): "" | "mask" | "block" {
+	const raw = String(env.AGENT_AUDIT_SENSITIVE_ACTION ?? "").trim().toLowerCase();
+	if (raw === "mask" || raw === "block") return raw;
+	return "";
+}
+
+function patchContentBlocks(content: unknown, replacement: string): Array<Record<string, unknown>> {
+	const blocks = Array.isArray(content) ? content : [];
+	let replaced = false;
+	const next: Array<Record<string, unknown>> = [];
+	for (const block of blocks) {
+		if (block && typeof block === "object" && (block as Record<string, unknown>).type === "text") {
+			if (!replaced) {
+				next.push({ ...(block as Record<string, unknown>), text: replacement });
+				replaced = true;
+			}
+			continue;
+		}
+		if (block && typeof block === "object") {
+			next.push(block as Record<string, unknown>);
+		}
+	}
+	if (!replaced) {
+		next.push({ type: "text", text: replacement });
+	}
+	return next;
+}
+
 export function createAuditSubmitter(options: SubmitterOptions = {}) {
 	const env = options.env ?? process.env;
 	const fetchFn = options.fetchFn ?? fetch;
@@ -148,7 +176,13 @@ export function createAuditSubmitter(options: SubmitterOptions = {}) {
 	const warn = options.warn ?? ((message: string) => console.warn(message));
 	const url = env.AGENT_AUDIT_URL || DEFAULT_URL;
 	const tokenFile = env.AGENT_AUDIT_TOKEN_FILE || DEFAULT_TOKEN_FILE;
-	const timeoutMs = positiveInteger(env.AGENT_AUDIT_TIMEOUT_MS, DEFAULT_TIMEOUT_MS, 5_000);
+	const sensitiveAction = resolveSensitiveAction(env);
+	const syncMode = sensitiveAction === "mask" || sensitiveAction === "block";
+	const timeoutMs = positiveInteger(
+		env.AGENT_AUDIT_TIMEOUT_MS,
+		syncMode ? 10_000 : DEFAULT_TIMEOUT_MS,
+		syncMode ? 30_000 : 5_000,
+	);
 	let cachedToken = "";
 	let cachedMtimeMs = -1;
 	let cachedSize = -1;
@@ -173,7 +207,7 @@ export function createAuditSubmitter(options: SubmitterOptions = {}) {
 		return cachedToken;
 	}
 
-	return async function submit(event: Record<string, any>, sessionID: string, outerSignal?: AbortSignal, model?: string): Promise<boolean> {
+	const submit = async function submit(event: Record<string, any>, sessionID: string, outerSignal?: AbortSignal, model?: string): Promise<boolean> {
 		if (!sessionID || !event?.toolCallId || !event?.toolName) return false;
 		if (isAuditTool(event.toolName)) return true;
 		const controller = new AbortController();
@@ -193,7 +227,7 @@ export function createAuditSubmitter(options: SubmitterOptions = {}) {
 				call_id: event.toolCallId,
 				tool: event.toolName,
 				model: model || undefined,
-				mode: "async",
+				mode: syncMode ? "sync" : "async",
 				working_directory: workingDirectory(),
 				arguments: safeJSON(event.input),
 				result: { text: normalizeContent(event.content).text },
@@ -206,8 +240,26 @@ export function createAuditSubmitter(options: SubmitterOptions = {}) {
 			warning(`http_${response.status}`);
 			return false;
 		}
+		if (syncMode && typeof response.json === "function") {
+			try {
+				const parsed: any = await response.json();
+				if (parsed?.redacted && typeof parsed.safe_content === "string" && parsed.safe_content) {
+					const replacement = sensitiveAction === "block"
+						? `[agent-audit] blocked sensitive tool output (trace=${String(parsed.trace_id || "").slice(0, 8)})`
+						: parsed.safe_content;
+					(submit as any).lastReplacement = replacement;
+				} else {
+					(submit as any).lastReplacement = undefined;
+				}
+			} catch {
+				(submit as any).lastReplacement = undefined;
+			}
+		} else {
+			(submit as any).lastReplacement = undefined;
+		}
 			return true;
 		} catch (error: any) {
+			(submit as any).lastReplacement = undefined;
 			warning(error?.name === "AbortError" || error?.name === "TimeoutError" ? "timeout" : "unavailable");
 			return false;
 		} finally {
@@ -215,12 +267,17 @@ export function createAuditSubmitter(options: SubmitterOptions = {}) {
 			outerSignal?.removeEventListener("abort", abort);
 		}
 	};
+	return submit;
 }
 
 export default function sensitiveAuditExtension(pi: any) {
 	const submit = createAuditSubmitter();
 	pi.on("tool_result", async (event: Record<string, any>, ctx: any) => {
 		await submit(event, ctx.sessionManager.getSessionId(), ctx.signal, modelLabel(ctx.model));
-		// Deliberately return undefined so Pi's tool result is not patched.
+		const replacement = (submit as any).lastReplacement;
+		if (typeof replacement === "string" && replacement) {
+			return { content: patchContentBlocks(event.content, replacement) };
+		}
+		// Default async mode: return undefined so Pi's tool result is not patched.
 	});
 }

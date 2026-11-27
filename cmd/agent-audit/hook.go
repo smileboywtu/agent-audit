@@ -30,13 +30,14 @@ type claudeCodeHookInput struct {
 }
 
 type claudeCodeHookOutput struct {
-	HookSpecificOutput *claudeCodePreToolOutput `json:"hookSpecificOutput,omitempty"`
+	HookSpecificOutput *claudeCodeHookSpecificOutput `json:"hookSpecificOutput,omitempty"`
 }
 
-type claudeCodePreToolOutput struct {
+type claudeCodeHookSpecificOutput struct {
 	HookEventName            string `json:"hookEventName"`
-	PermissionDecision       string `json:"permissionDecision"`
+	PermissionDecision       string `json:"permissionDecision,omitempty"`
 	PermissionDecisionReason string `json:"permissionDecisionReason,omitempty"`
+	UpdatedToolOutput        any    `json:"updatedToolOutput,omitempty"`
 }
 
 type auditSubmitResponse struct {
@@ -66,11 +67,13 @@ func runHook(args []string) {
 	}
 	fs := flag.NewFlagSet("hook claude-code", flag.ExitOnError)
 	configPath := fs.String("config", "", "Config file path (default ~/.agent-audit/config.yaml)")
-	enforce := fs.Bool("enforce", false, "Block high-risk tool calls during PreToolUse")
+	enforce := fs.Bool("enforce", false, "Block high-risk tool calls on PreToolUse and mask/block sensitive outputs on PostToolUse")
 	serverURL := fs.String("server", "", "Local agent-audit daemon URL (defaults to config.yaml or http://127.0.0.1:8767)")
 	token := fs.String("token", "", "Optional Bearer token (defaults to env/config.yaml)")
 	appKey := fs.String("app", envOr("AGENT_AUDIT_APP", "default"), "App key for ingress grouping")
-	timeout := fs.Duration("timeout", 2*time.Second, "Daemon request timeout (falls back to local evaluation)")
+	timeout := fs.Duration("timeout", 2*time.Second, "Daemon request timeout for PreToolUse (falls back to local evaluation)")
+	sensitiveAction := fs.String("sensitive-action", "", "Action for sensitive PostToolUse outputs: mask (default) | block | shadow | off")
+	sensitiveTimeout := fs.Duration("sensitive-timeout", 0, "Daemon timeout for synchronous PostToolUse masking/blocking (default 10s)")
 	_ = fs.Parse(args[1:])
 
 	cfg, _ := loadConfig(*configPath)
@@ -79,11 +82,13 @@ func runHook(args []string) {
 		return // fail-open
 	}
 	out, err := handleClaudeCodeHook(context.Background(), raw, hookOptions{
-		Enforce:   *enforce,
-		ServerURL: effectiveServerURL(*serverURL, cfg),
-		Token:     firstNonEmpty(*token, os.Getenv("AGENT_AUDIT_API_TOKEN"), cfg.APIToken),
-		AppKey:    *appKey,
-		Timeout:   *timeout,
+		Enforce:          *enforce,
+		ServerURL:        effectiveServerURL(*serverURL, cfg),
+		Token:            firstNonEmpty(*token, os.Getenv("AGENT_AUDIT_API_TOKEN"), cfg.APIToken),
+		AppKey:           *appKey,
+		Timeout:          *timeout,
+		SensitiveAction:  effectiveSensitiveAction(*sensitiveAction, cfg),
+		SensitiveTimeout: effectiveSensitiveTimeout(*sensitiveTimeout, cfg, 10*time.Second),
 	})
 	if err != nil {
 		return // fail-open
@@ -135,7 +140,19 @@ func handleClaudeCodeHook(ctx context.Context, stdinJSON []byte, opts hookOption
 	if resultText != "" {
 		resPayload = &evalResultPayload{Text: resultText}
 	}
-	outcome := evaluateWithDaemonFallback(ctx, opts, evalRequest{
+	evalOpts := opts
+	action := opts.SensitiveAction
+	if action == "" {
+		action = "mask"
+	}
+	if isPost && opts.Enforce && resultText != "" && (action == "mask" || action == "block") {
+		if evalOpts.SensitiveTimeout > 0 {
+			evalOpts.Timeout = evalOpts.SensitiveTimeout
+		} else if evalOpts.Timeout < 10*time.Second {
+			evalOpts.Timeout = 10 * time.Second
+		}
+	}
+	outcome := evaluateWithDaemonFallback(ctx, evalOpts, evalRequest{
 		SourceAgent:      "claude_code",
 		App:              opts.AppKey,
 		SessionID:        sessionID,
@@ -149,10 +166,23 @@ func handleClaudeCodeHook(ctx context.Context, stdinJSON []byte, opts hookOption
 	if !isPost && opts.Enforce && outcome.Decision == string(domain.DecisionBlock) {
 		reason := formatBlockMessage("blocked high-risk tool call", outcome.Reasons, outcome.TraceID)
 		resp := claudeCodeHookOutput{
-			HookSpecificOutput: &claudeCodePreToolOutput{
+			HookSpecificOutput: &claudeCodeHookSpecificOutput{
 				HookEventName:            "PreToolUse",
 				PermissionDecision:       "deny",
 				PermissionDecisionReason: reason,
+			},
+		}
+		return json.Marshal(resp)
+	}
+	if isPost && opts.Enforce && outcome.Redacted && outcome.SafeContent != "" && (action == "mask" || action == "block") {
+		replacement := outcome.SafeContent
+		if action == "block" {
+			replacement = formatBlockMessage("blocked sensitive tool output", outcome.Reasons, outcome.TraceID)
+		}
+		resp := claudeCodeHookOutput{
+			HookSpecificOutput: &claudeCodeHookSpecificOutput{
+				HookEventName:     "PostToolUse",
+				UpdatedToolOutput: rewriteClaudeToolResponse(in.ToolResponse, replacement),
 			},
 		}
 		return json.Marshal(resp)
@@ -282,5 +312,110 @@ func extractResultText(raw json.RawMessage) string {
 	if json.Unmarshal(trimmed, &s) == nil {
 		return s
 	}
+	var obj map[string]any
+	if json.Unmarshal(trimmed, &obj) == nil {
+		// Claude Code Bash tool_response: {"stdout":"...","stderr":"..."}
+		_, hasStdout := obj["stdout"]
+		_, hasStderr := obj["stderr"]
+		if hasStdout || hasStderr {
+			var parts []string
+			if out, ok := obj["stdout"].(string); ok && out != "" {
+				parts = append(parts, out)
+			}
+			if errOut, ok := obj["stderr"].(string); ok && errOut != "" {
+				parts = append(parts, errOut)
+			}
+			return strings.Join(parts, "\n")
+		}
+		// Claude Code Read tool_response: {"file":{"content":"..."}}
+		if fileObj, ok := obj["file"].(map[string]any); ok {
+			if content, ok := fileObj["content"].(string); ok {
+				return content
+			}
+		}
+		// MCP CallToolResult: {"content":[{"type":"text","text":"..."}]}
+		if blocks, ok := obj["content"].([]any); ok {
+			var texts []string
+			for _, item := range blocks {
+				if blk, ok := item.(map[string]any); ok && blk["type"] == "text" {
+					if t, ok := blk["text"].(string); ok {
+						texts = append(texts, t)
+					}
+				}
+			}
+			if len(texts) > 0 {
+				return strings.Join(texts, "\n\n")
+			}
+		}
+		if content, ok := obj["content"].(string); ok {
+			return content
+		}
+		if text, ok := obj["text"].(string); ok {
+			return text
+		}
+	}
 	return string(trimmed)
+}
+
+// rewriteClaudeToolResponse preserves the incoming Claude Code tool_response JSON shape
+// while replacing text content with the redacted/blocked replacement string.
+func rewriteClaudeToolResponse(raw json.RawMessage, replacement string) any {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return replacement
+	}
+	var s string
+	if json.Unmarshal(trimmed, &s) == nil {
+		return replacement
+	}
+	var obj map[string]any
+	if json.Unmarshal(trimmed, &obj) != nil {
+		return replacement
+	}
+	_, hasStdout := obj["stdout"]
+	_, hasStderr := obj["stderr"]
+	if hasStdout || hasStderr {
+		obj["stdout"] = replacement
+		if hasStderr {
+			obj["stderr"] = ""
+		}
+		return obj
+	}
+	if fileObj, ok := obj["file"].(map[string]any); ok {
+		if _, ok := fileObj["content"].(string); ok {
+			fileObj["content"] = replacement
+			obj["file"] = fileObj
+			return obj
+		}
+	}
+	if blocks, ok := obj["content"].([]any); ok {
+		replaced := false
+		filtered := make([]any, 0, len(blocks))
+		for _, item := range blocks {
+			blk, isMap := item.(map[string]any)
+			if isMap && blk["type"] == "text" {
+				if !replaced {
+					blk["text"] = replacement
+					filtered = append(filtered, blk)
+					replaced = true
+				}
+				continue
+			}
+			filtered = append(filtered, item)
+		}
+		if !replaced {
+			filtered = append(filtered, map[string]any{"type": "text", "text": replacement})
+		}
+		obj["content"] = filtered
+		return obj
+	}
+	if _, ok := obj["content"].(string); ok {
+		obj["content"] = replacement
+		return obj
+	}
+	if _, ok := obj["text"].(string); ok {
+		obj["text"] = replacement
+		return obj
+	}
+	return replacement
 }

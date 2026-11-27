@@ -56,7 +56,7 @@ func runInit(args []string) {
          {
            "matcher": ".*",
            "hooks": [
-             { "type": "command", "command": "agent-audit hook claude-code" }
+             { "type": "command", "command": "agent-audit hook claude-code --enforce" }
            ]
          }
        ]

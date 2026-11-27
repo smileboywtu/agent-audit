@@ -289,3 +289,28 @@ test("attaches the session model captured from chat hooks to tool submissions", 
     globalThis.fetch = originalFetch
   }
 })
+
+
+test("masks tool output in-place when AGENT_AUDIT_SENSITIVE_ACTION=mask", async () => {
+  const requests = []
+  const submit = createAuditSubmitter({
+    env: { AGENT_AUDIT_TOKEN_FILE: tokenFile(), AGENT_AUDIT_SENSITIVE_ACTION: "mask" },
+    fetchFn: async (_url, options) => {
+      requests.push(JSON.parse(options.body))
+      return {
+        status: 200,
+        json: async () => ({
+          trace_id: "aa11223344556677",
+          decision: "block",
+          redacted: true,
+          safe_content: "secret=[REDACTED]",
+        }),
+      }
+    },
+  })
+  const output = { title: "t", output: "secret=AKIA4X9M2Q7P8L3K6N5R", metadata: {} }
+  const ok = await submit({ tool: "bash", sessionID: "s1", callID: "c-mask", args: {} }, output)
+  assert.equal(ok, true)
+  assert.equal(requests[0].mode, "sync")
+  assert.equal(output.output, "secret=[REDACTED]")
+})

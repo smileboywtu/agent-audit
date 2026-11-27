@@ -122,3 +122,39 @@ test("does not recursively audit dedicated review tools", async () => {
 	assert.equal(await submit({ toolCallId: "call", toolName: "mcp__agent-audit__audit_review_case_get", input: {}, content: [{ type: "text", text: "sensitive" }] }, "session"), true);
 	assert.equal(called, false);
 });
+
+
+test("patches Pi tool_result content in-place when AGENT_AUDIT_SENSITIVE_ACTION=mask", async () => {
+	const originalFetch = globalThis.fetch;
+	const previousTokenFile = process.env.AGENT_AUDIT_TOKEN_FILE;
+	const previousAction = process.env.AGENT_AUDIT_SENSITIVE_ACTION;
+	process.env.AGENT_AUDIT_TOKEN_FILE = tokenFile();
+	process.env.AGENT_AUDIT_SENSITIVE_ACTION = "mask";
+	const bodies: any[] = [];
+	globalThis.fetch = (async (_url: any, options: any) => {
+		bodies.push(JSON.parse(String(options?.body ?? "{}")));
+		return {
+			status: 200,
+			json: async () => ({
+				trace_id: "aa11223344556677",
+				decision: "block",
+				redacted: true,
+				safe_content: "key=[REDACTED]",
+			}),
+		} as unknown as Response;
+	}) as typeof fetch;
+	try {
+		let handler: any;
+		extension({ on: (name: string, fn: any) => { if (name === "tool_result") handler = fn; } });
+		const event = { toolCallId: "call-mask", toolName: "read", input: { path: ".env" }, content: [{ type: "text", text: "key=AKIA4X9M2Q7P8L3K6N5R" }], isError: false };
+		const patched = await handler(event, { sessionManager: { getSessionId: () => "session" }, signal: undefined });
+		assert.equal(bodies[0].mode, "sync");
+		assert.deepEqual(patched, { content: [{ type: "text", text: "key=[REDACTED]" }] });
+	} finally {
+		globalThis.fetch = originalFetch;
+		if (previousTokenFile === undefined) delete process.env.AGENT_AUDIT_TOKEN_FILE;
+		else process.env.AGENT_AUDIT_TOKEN_FILE = previousTokenFile;
+		if (previousAction === undefined) delete process.env.AGENT_AUDIT_SENSITIVE_ACTION;
+		else process.env.AGENT_AUDIT_SENSITIVE_ACTION = previousAction;
+	}
+});
