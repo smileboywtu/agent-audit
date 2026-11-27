@@ -150,6 +150,8 @@ type SubmitResponse struct {
 	Categories     []Category            `json:"categories,omitempty"`
 	Stages         []Stage               `json:"stages,omitempty"`
 	Coverage       domain.Coverage       `json:"coverage,omitempty"`
+	SafeContent    string                `json:"safe_content,omitempty"`
+	Redacted       bool                  `json:"redacted,omitempty"`
 	StatusURL      string                `json:"status_url"`
 }
 
@@ -317,6 +319,10 @@ func (s *Service) Submit(req SubmitRequest) (SubmitResponse, error) {
 	if !replay {
 		resp.Categories = categories
 		resp.Stages = sensitiveOut.Stages
+		if sensitiveOut.Redacted && sensitiveOut.SafeContent != "" {
+			resp.SafeContent = sensitiveOut.SafeContent
+			resp.Redacted = true
+		}
 	}
 	return resp, nil
 }

@@ -40,13 +40,23 @@ type claudeCodePreToolOutput struct {
 }
 
 type auditSubmitResponse struct {
-	TraceID    string `json:"trace_id"`
-	Decision   string `json:"decision"`
-	Categories []struct {
+	TraceID     string `json:"trace_id"`
+	Decision    string `json:"decision"`
+	SafeContent string `json:"safe_content"`
+	Redacted    bool   `json:"redacted"`
+	Categories  []struct {
 		Type     string   `json:"type"`
 		Code     string   `json:"code"`
 		Evidence []string `json:"evidence"`
 	} `json:"categories"`
+}
+
+type evalOutcome struct {
+	Decision    string
+	Reasons     []string
+	TraceID     string
+	SafeContent string
+	Redacted    bool
 }
 
 func runHook(args []string) {
@@ -85,11 +95,13 @@ func runHook(args []string) {
 }
 
 type hookOptions struct {
-	Enforce   bool
-	ServerURL string
-	Token     string
-	AppKey    string
-	Timeout   time.Duration
+	Enforce          bool
+	ServerURL        string
+	Token            string
+	AppKey           string
+	Timeout          time.Duration
+	SensitiveAction  string
+	SensitiveTimeout time.Duration
 }
 
 func handleClaudeCodeHook(ctx context.Context, stdinJSON []byte, opts hookOptions) ([]byte, error) {
@@ -119,7 +131,11 @@ func handleClaudeCodeHook(ctx context.Context, stdinJSON []byte, opts hookOption
 	}
 
 	resultText := extractResultText(in.ToolResponse)
-	decision, reasons, traceID := evaluateWithDaemonFallback(ctx, opts, evalRequest{
+	var resPayload *evalResultPayload
+	if resultText != "" {
+		resPayload = &evalResultPayload{Text: resultText}
+	}
+	outcome := evaluateWithDaemonFallback(ctx, opts, evalRequest{
 		SourceAgent:      "claude_code",
 		App:              opts.AppKey,
 		SessionID:        sessionID,
@@ -127,11 +143,11 @@ func handleClaudeCodeHook(ctx context.Context, stdinJSON []byte, opts hookOption
 		Tool:             normalizeClaudeToolName(in.ToolName),
 		WorkingDirectory: in.CWD,
 		Arguments:        argsJSON,
-		Result:           resultText,
+		Result:           resPayload,
 	})
 
-	if !isPost && opts.Enforce && decision == string(domain.DecisionBlock) {
-		reason := formatBlockMessage("blocked high-risk tool call", reasons, traceID)
+	if !isPost && opts.Enforce && outcome.Decision == string(domain.DecisionBlock) {
+		reason := formatBlockMessage("blocked high-risk tool call", outcome.Reasons, outcome.TraceID)
 		resp := claudeCodeHookOutput{
 			HookSpecificOutput: &claudeCodePreToolOutput{
 				HookEventName:            "PreToolUse",
@@ -156,23 +172,27 @@ func formatBlockMessage(prefix string, reasons []string, traceID string) string 
 	return msg
 }
 
-type evalRequest struct {
-	SourceAgent      string          `json:"source_agent"`
-	App              string          `json:"app"`
-	SessionID        string          `json:"session_id"`
-	CallID           string          `json:"call_id"`
-	Tool             string          `json:"tool"`
-	Mode             string          `json:"mode"`
-	WorkingDirectory string          `json:"working_directory,omitempty"`
-	Arguments        json.RawMessage `json:"arguments"`
-	Result           string          `json:"result,omitempty"`
+type evalResultPayload struct {
+	Text string `json:"text"`
 }
 
-func evaluateWithDaemonFallback(ctx context.Context, opts hookOptions, req evalRequest) (string, []string, string) {
+type evalRequest struct {
+	SourceAgent      string             `json:"source_agent"`
+	App              string             `json:"app"`
+	SessionID        string             `json:"session_id"`
+	CallID           string             `json:"call_id"`
+	Tool             string             `json:"tool"`
+	Mode             string             `json:"mode"`
+	WorkingDirectory string             `json:"working_directory,omitempty"`
+	Arguments        json.RawMessage    `json:"arguments"`
+	Result           *evalResultPayload `json:"result,omitempty"`
+}
+
+func evaluateWithDaemonFallback(ctx context.Context, opts hookOptions, req evalRequest) evalOutcome {
 	req.Mode = "sync"
 	if opts.ServerURL != "" {
-		if dec, reasons, traceID, ok := submitToDaemon(ctx, opts.ServerURL, opts.Token, opts.Timeout, req); ok {
-			return dec, reasons, traceID
+		if out, ok := submitToDaemon(ctx, opts.ServerURL, opts.Token, opts.Timeout, req); ok {
+			return out
 		}
 	}
 	// Fallback to in-process Shell AST behavior-risk evaluation so blocking works
@@ -184,25 +204,28 @@ func evaluateWithDaemonFallback(ctx context.Context, opts hookOptions, req evalR
 	})
 	_, matchedPtr, _, _ := outcome.Evaluation()
 	if matchedPtr != nil && *matchedPtr {
-		return string(domain.DecisionBlock), outcome.Hit.Categories, ""
+		return evalOutcome{
+			Decision: string(domain.DecisionBlock),
+			Reasons:  outcome.Hit.Categories,
+		}
 	}
-	return string(domain.DecisionAllow), nil, ""
+	return evalOutcome{Decision: string(domain.DecisionAllow)}
 }
 
-func submitToDaemon(ctx context.Context, baseURL, token string, timeout time.Duration, payload evalRequest) (string, []string, string, bool) {
+func submitToDaemon(ctx context.Context, baseURL, token string, timeout time.Duration, payload evalRequest) (evalOutcome, bool) {
 	if timeout <= 0 {
 		timeout = 2 * time.Second
 	}
 	body, err := json.Marshal(payload)
 	if err != nil {
-		return "", nil, "", false
+		return evalOutcome{}, false
 	}
 	endpoint := strings.TrimRight(baseURL, "/") + "/v2/tool-calls"
 	reqCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	httpReq, err := http.NewRequestWithContext(reqCtx, http.MethodPost, endpoint, bytes.NewReader(body))
 	if err != nil {
-		return "", nil, "", false
+		return evalOutcome{}, false
 	}
 	httpReq.Header.Set("Content-Type", "application/json")
 	if token != "" {
@@ -210,15 +233,15 @@ func submitToDaemon(ctx context.Context, baseURL, token string, timeout time.Dur
 	}
 	resp, err := (&http.Client{Timeout: timeout}).Do(httpReq)
 	if err != nil {
-		return "", nil, "", false
+		return evalOutcome{}, false
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return "", nil, "", false
+		return evalOutcome{}, false
 	}
 	var parsed auditSubmitResponse
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&parsed); err != nil {
-		return "", nil, "", false
+		return evalOutcome{}, false
 	}
 	reasons := make([]string, 0, len(parsed.Categories))
 	for _, c := range parsed.Categories {
@@ -226,7 +249,13 @@ func submitToDaemon(ctx context.Context, baseURL, token string, timeout time.Dur
 			reasons = append(reasons, c.Code)
 		}
 	}
-	return parsed.Decision, reasons, parsed.TraceID, true
+	return evalOutcome{
+		Decision:    parsed.Decision,
+		Reasons:     reasons,
+		TraceID:     parsed.TraceID,
+		SafeContent: parsed.SafeContent,
+		Redacted:    parsed.Redacted,
+	}, true
 }
 
 func normalizeClaudeToolName(name string) string {

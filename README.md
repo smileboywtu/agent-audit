@@ -213,12 +213,13 @@ You can plug in our hosted, low-false-positive **307M semantic sensitive-content
 - **Accuracy, Masking & Latency Benchmarks**: See **[BENCHMARKS.md](BENCHMARKS.md)** (`96.58%` holdout F1, `1.55%` FPR, `0%` FPR on hard contrastive hashes/UUIDs/placeholders, `94.77%` effective secret masking).
 - **On-premise deployment & enterprise customization**: Contact us from the page above for self-hosted deployments, custom rules, or higher daily quotas.
 
-Add two lines to `~/.agent-audit/config.yaml` (or pass `--sensitive-url` / `--sensitive-api-key` to `agent-audit serve`) and `sensitive-content` will be **automatically enabled in `enforce` mode**:
+Add two lines to `~/.agent-audit/config.yaml` (or pass `--sensitive-url` / `--sensitive-api-key` to `agent-audit serve`) and `sensitive-content` will be **automatically enabled**. By default, **high-risk behavior (Shell AST / denylists / CEL) always blocks for human approval** (`agent-audit allow <trace>`), while **sensitive tool responses default to `mask` (in-place `[REDACTED]` redaction via `mcp-proxy`)** so your agent workflow isn't interrupted — configurable via `sensitive_action: mask | block | shadow | off`:
 
 ```yaml
 # ~/.agent-audit/config.yaml
 sensitive_url: "https://www.zhisoft.top/v1/chat/completions"
 sensitive_api_key: "aa_live_..."
+sensitive_action: mask   # mask (default: in-place [REDACTED]) | block | shadow | off
 ```
 
 Or start directly via CLI:
@@ -226,7 +227,8 @@ Or start directly via CLI:
 ```bash
 agent-audit serve \
   --sensitive-url https://www.zhisoft.top/v1/chat/completions \
-  --sensitive-api-key aa_live_...
+  --sensitive-api-key aa_live_... \
+  --sensitive-action mask
 ```
 
 ### Direct REST API & Redaction Output (`safe_content` / `spans`)

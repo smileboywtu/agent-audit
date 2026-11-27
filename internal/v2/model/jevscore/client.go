@@ -37,11 +37,20 @@ type RoleResult struct {
 	Threshold float64 `json:"threshold,omitempty"`
 }
 
+// Span 是 Laya span head 返回的字符级敏感区间 [Start, End)。
+type Span struct {
+	Category string `json:"category"`
+	Start    int    `json:"start"`
+	End      int    `json:"end"`
+}
+
 // Result 是 Laya 返回的单分块检测结果。Action 为 allow 或 block。
 type Result struct {
 	Action           string             `json:"action"`
 	Categories       []string           `json:"categories"`
 	SafeContent      string             `json:"safe_content"`
+	Spans            []Span             `json:"spans,omitempty"`
+	SpanStatus       string             `json:"span_status,omitempty"`
 	CoverageComplete bool               `json:"coverage_complete"`
 	Scores           map[string]float64 `json:"scores"`
 	Role             *RoleResult        `json:"role,omitempty"`

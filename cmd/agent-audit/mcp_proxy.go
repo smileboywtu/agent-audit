@@ -54,7 +54,9 @@ func runMCPProxy(args []string) {
 	serverURL := fs.String("server", "", "Local agent-audit daemon URL (defaults to config.yaml or http://127.0.0.1:8767)")
 	token := fs.String("token", "", "Optional Bearer token (defaults to env/config.yaml)")
 	appKey := fs.String("app", envOr("AGENT_AUDIT_APP", "default"), "App key for ingress grouping")
-	timeout := fs.Duration("timeout", 2*time.Second, "Daemon request timeout")
+	timeout := fs.Duration("timeout", 2*time.Second, "Daemon request timeout for pre-call checks")
+	sensitiveAction := fs.String("sensitive-action", "", "Action for sensitive MCP tool responses: mask (default) | block | shadow | off")
+	sensitiveTimeout := fs.Duration("sensitive-timeout", 0, "Daemon timeout for synchronous response masking/blocking (default 10s)")
 	_ = fs.Parse(flagArgs)
 
 	cfg, _ := loadConfig(*configPath)
@@ -86,11 +88,13 @@ func runMCPProxy(args []string) {
 
 	cwd, _ := os.Getwd()
 	opts := hookOptions{
-		Enforce:   *enforce,
-		ServerURL: effectiveServerURL(*serverURL, cfg),
-		Token:     firstNonEmpty(*token, os.Getenv("AGENT_AUDIT_API_TOKEN"), cfg.APIToken),
-		AppKey:    *appKey,
-		Timeout:   *timeout,
+		Enforce:          *enforce,
+		ServerURL:        effectiveServerURL(*serverURL, cfg),
+		Token:            firstNonEmpty(*token, os.Getenv("AGENT_AUDIT_API_TOKEN"), cfg.APIToken),
+		AppKey:           *appKey,
+		Timeout:          *timeout,
+		SensitiveAction:  effectiveSensitiveAction(*sensitiveAction, cfg),
+		SensitiveTimeout: effectiveSensitiveTimeout(*sensitiveTimeout, cfg, 10*time.Second),
 	}
 	proxyStdio(context.Background(), os.Stdin, os.Stdout, childIn, childOut, cwd, opts)
 	_ = childIn.Close()
@@ -117,7 +121,7 @@ func proxyStdio(ctx context.Context, clientIn io.Reader, clientOut io.Writer, se
 		_, _ = clientOut.Write([]byte("\n"))
 	}
 
-	// Goroutine: forward MCP server stdout -> client stdout, auditing tool responses.
+	// Goroutine: forward MCP server stdout -> client stdout, auditing / masking tool responses.
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
@@ -125,32 +129,85 @@ func proxyStdio(ctx context.Context, clientIn io.Reader, clientOut io.Writer, se
 		sc.Buffer(make([]byte, 64*1024), 16*1024*1024)
 		for sc.Scan() {
 			line := append([]byte(nil), sc.Bytes()...)
-			writeClient(line)
 
 			var env jsonRPCEnvelope
+			var call pendingMCPCall
+			var matchedCall bool
 			if json.Unmarshal(line, &env) == nil && len(env.ID) > 0 && env.Method == "" {
 				idKey := string(env.ID)
 				pendMu.Lock()
-				call, ok := pending[idKey]
-				if ok {
+				call, matchedCall = pending[idKey]
+				if matchedCall {
 					delete(pending, idKey)
 				}
 				pendMu.Unlock()
-				if ok && opts.ServerURL != "" {
-					resText := extractResultText(env.Result)
-					go func(c pendingMCPCall, res string) {
-						_, _, _ = evaluateWithDaemonFallback(ctx, opts, evalRequest{
-							SourceAgent:      "mcp_proxy",
-							App:              opts.AppKey,
-							SessionID:        sessionID,
-							CallID:           c.CallID + ":post",
-							Tool:             c.Tool,
-							WorkingDirectory: cwd,
-							Arguments:        c.Arguments,
-							Result:           res,
-						})
-					}(call, resText)
+			}
+
+			if !matchedCall || opts.ServerURL == "" {
+				writeClient(line)
+				continue
+			}
+
+			resText := extractResultText(env.Result)
+			action := opts.SensitiveAction
+			if action == "" {
+				action = "mask"
+			}
+			syncRedact := opts.Enforce && resText != "" && (action == "mask" || action == "block")
+			if syncRedact {
+				respOpts := opts
+				if respOpts.SensitiveTimeout > 0 {
+					respOpts.Timeout = respOpts.SensitiveTimeout
+				} else if respOpts.Timeout < 10*time.Second {
+					respOpts.Timeout = 10 * time.Second
 				}
+				outcome := evaluateWithDaemonFallback(ctx, respOpts, evalRequest{
+					SourceAgent:      "mcp_proxy",
+					App:              opts.AppKey,
+					SessionID:        sessionID,
+					CallID:           call.CallID + ":post",
+					Tool:             call.Tool,
+					WorkingDirectory: cwd,
+					Arguments:        call.Arguments,
+					Result:           &evalResultPayload{Text: resText},
+				})
+				if outcome.Redacted && outcome.SafeContent != "" {
+					if action == "block" {
+						msg := formatBlockMessage("MCP tool response blocked (sensitive content)", outcome.Reasons, outcome.TraceID)
+						errResp, _ := json.Marshal(map[string]any{
+							"jsonrpc": "2.0",
+							"id":      env.ID,
+							"error": map[string]any{
+								"code":    -32001,
+								"message": msg,
+							},
+						})
+						writeClient(errResp)
+						continue
+					}
+					if rewritten, ok := rewriteMCPResultLine(line, outcome.SafeContent); ok {
+						writeClient(rewritten)
+						continue
+					}
+				}
+				writeClient(line)
+				continue
+			}
+
+			writeClient(line)
+			if resText != "" {
+				go func(c pendingMCPCall, res string) {
+					_ = evaluateWithDaemonFallback(ctx, opts, evalRequest{
+						SourceAgent:      "mcp_proxy",
+						App:              opts.AppKey,
+						SessionID:        sessionID,
+						CallID:           c.CallID + ":post",
+						Tool:             c.Tool,
+						WorkingDirectory: cwd,
+						Arguments:        c.Arguments,
+						Result:           &evalResultPayload{Text: res},
+					})
+				}(call, resText)
 			}
 		}
 	}()
@@ -169,7 +226,7 @@ func proxyStdio(ctx context.Context, clientIn io.Reader, clientOut io.Writer, se
 					argsJSON = json.RawMessage(`{}`)
 				}
 				callID := uuid.NewString()
-				dec, reasons, traceID := evaluateWithDaemonFallback(ctx, opts, evalRequest{
+				outcome := evaluateWithDaemonFallback(ctx, opts, evalRequest{
 					SourceAgent:      "mcp_proxy",
 					App:              opts.AppKey,
 					SessionID:        sessionID,
@@ -178,8 +235,8 @@ func proxyStdio(ctx context.Context, clientIn io.Reader, clientOut io.Writer, se
 					WorkingDirectory: cwd,
 					Arguments:        argsJSON,
 				})
-				if opts.Enforce && dec == string(domain.DecisionBlock) {
-					msg := formatBlockMessage("MCP tool call blocked", reasons, traceID)
+				if opts.Enforce && outcome.Decision == string(domain.DecisionBlock) {
+					msg := formatBlockMessage("MCP tool call blocked", outcome.Reasons, outcome.TraceID)
 					errResp, _ := json.Marshal(map[string]any{
 						"jsonrpc": "2.0",
 						"id":      env.ID,
@@ -207,4 +264,47 @@ func proxyStdio(ctx context.Context, clientIn io.Reader, clientOut io.Writer, se
 		_ = closer.Close()
 	}
 	wg.Wait()
+}
+
+// rewriteMCPResultLine replaces text payload(s) inside a JSON-RPC MCP CallToolResult
+// with safeContent while preserving jsonrpc/id/isError and non-text content blocks.
+func rewriteMCPResultLine(line []byte, safeContent string) ([]byte, bool) {
+	var envelope map[string]any
+	if err := json.Unmarshal(line, &envelope); err != nil {
+		return nil, false
+	}
+	resObj, ok := envelope["result"].(map[string]any)
+	if !ok {
+		envelope["result"] = safeContent
+		out, err := json.Marshal(envelope)
+		return out, err == nil
+	}
+	if blocks, ok := resObj["content"].([]any); ok {
+		replaced := false
+		filtered := make([]any, 0, len(blocks))
+		for _, item := range blocks {
+			blk, isMap := item.(map[string]any)
+			if isMap && blk["type"] == "text" {
+				if !replaced {
+					blk["text"] = safeContent
+					filtered = append(filtered, blk)
+					replaced = true
+				}
+				// Drop extra text blocks because safeContent already represents the joined text.
+				continue
+			}
+			filtered = append(filtered, item)
+		}
+		if !replaced {
+			filtered = append(filtered, map[string]any{"type": "text", "text": safeContent})
+		}
+		resObj["content"] = filtered
+		envelope["result"] = resObj
+		out, err := json.Marshal(envelope)
+		return out, err == nil
+	}
+	resObj["text"] = safeContent
+	envelope["result"] = resObj
+	out, err := json.Marshal(envelope)
+	return out, err == nil
 }

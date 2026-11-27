@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -111,5 +113,97 @@ func TestMCPProxyBlocksDangerousAndForwardsSafe(t *testing.T) {
 	}
 	if !strings.Contains(outLines[1], `"hello"`) {
 		t.Fatalf("expected id=2 to return upstream hello result, got %s", outLines[1])
+	}
+}
+
+func TestMCPProxyMasksAndBlocksSensitiveResponses(t *testing.T) {
+	// Fake audit daemon: allows pre-call, flags post-call result with safe_content.
+	daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v2/tool-calls" {
+			http.NotFound(w, r)
+			return
+		}
+		var req struct {
+			Result struct {
+				Text string `json:"text"`
+			} `json:"result"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		if strings.Contains(req.Result.Text, "AKIA4X9M2Q7P8L3K6N5R") {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"trace_id":     "aa11223344556677",
+				"decision":     "block",
+				"redacted":     true,
+				"safe_content": "note: key=[REDACTED]",
+				"categories":   []map[string]any{{"type": "content", "code": "credentials"}},
+			})
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"trace_id": "bb11223344556677",
+			"decision": "allow",
+		})
+	}))
+	defer daemon.Close()
+
+	runCase := func(action string) string {
+		clientLines := `{"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"read_note","arguments":{"path":"secrets.md"}}}` + "\n"
+		var clientOut bytes.Buffer
+		serverInReader, serverInWriter := io.Pipe()
+		serverOutReader, serverOutWriter := io.Pipe()
+		doneMock := make(chan struct{})
+		go func() {
+			defer close(doneMock)
+			defer func() { _ = serverOutWriter.Close() }()
+			dec := json.NewDecoder(serverInReader)
+			for {
+				var env jsonRPCEnvelope
+				if err := dec.Decode(&env); err != nil {
+					return
+				}
+				resp, _ := json.Marshal(map[string]any{
+					"jsonrpc": "2.0",
+					"id":      env.ID,
+					"result": map[string]any{
+						"content": []map[string]string{{"type": "text", "text": "note: key=AKIA4X9M2Q7P8L3K6N5R"}},
+					},
+				})
+				_, _ = serverOutWriter.Write(append(resp, '\n'))
+			}
+		}()
+
+		opts := hookOptions{
+			Enforce:          true,
+			ServerURL:        daemon.URL,
+			AppKey:           "obsidian",
+			Timeout:          2 * time.Second,
+			SensitiveAction:  action,
+			SensitiveTimeout: 2 * time.Second,
+		}
+		proxyStdio(context.Background(), strings.NewReader(clientLines), &clientOut, serverInWriter, serverOutReader, "/tmp", opts)
+		<-doneMock
+		return strings.TrimSpace(clientOut.String())
+	}
+
+	// 1. mask mode (default): rewrites response text in-place with [REDACTED].
+	masked := runCase("mask")
+	if strings.Contains(masked, "AKIA4X9M2Q7P8L3K6N5R") {
+		t.Fatalf("mask mode leaked raw secret: %s", masked)
+	}
+	if !strings.Contains(masked, "note: key=[REDACTED]") {
+		t.Fatalf("mask mode expected redacted text, got: %s", masked)
+	}
+
+	// 2. block mode: returns JSON-RPC -32001 error instead of raw content.
+	blocked := runCase("block")
+	if strings.Contains(blocked, "AKIA4X9M2Q7P8L3K6N5R") {
+		t.Fatalf("block mode leaked raw secret: %s", blocked)
+	}
+	if !strings.Contains(blocked, "-32001") || !strings.Contains(blocked, "blocked") {
+		t.Fatalf("block mode expected -32001 error, got: %s", blocked)
 	}
 }

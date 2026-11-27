@@ -44,6 +44,7 @@ func runServe(args []string) {
 	sensitiveURL := fs.String("sensitive-url", "", "Optional remote sensitive-content API URL")
 	sensitiveAPIKey := fs.String("sensitive-api-key", "", "Optional Bearer API key for sensitive-content API")
 	sensitiveModel := fs.String("sensitive-model", "", "Model name for remote sensitive-content API (default laya-sensitive)")
+	sensitiveAction := fs.String("sensitive-action", "", "Action for sensitive content: mask (default) | block | shadow | off")
 	_ = fs.Parse(args)
 
 	cfg, err := loadConfig(*configPath)
@@ -58,6 +59,7 @@ func runServe(args []string) {
 	resolvedSensitiveURL := firstNonEmpty(*sensitiveURL, os.Getenv("AGENT_AUDIT_SENSITIVE_URL"), cfg.SensitiveURL)
 	resolvedSensitiveKey := firstNonEmpty(*sensitiveAPIKey, os.Getenv("AGENT_AUDIT_SENSITIVE_API_KEY"), cfg.SensitiveAPIKey)
 	resolvedSensitiveModel := firstNonEmpty(*sensitiveModel, os.Getenv("AGENT_AUDIT_SENSITIVE_MODEL"), cfg.SensitiveModel, "laya-sensitive")
+	resolvedSensitiveAction := effectiveSensitiveAction(*sensitiveAction, cfg)
 
 	resolvedNoAuth := true
 	if cfg.NoAuth != nil {
@@ -106,10 +108,10 @@ func runServe(args []string) {
 			Name:     "sensitive-content-api",
 			Counters: counters,
 		})
-		if err := store.SetSensitiveEnabled(context.Background(), true); err != nil {
+		if err := store.SetSensitiveEnabled(context.Background(), resolvedSensitiveAction != "off"); err != nil {
 			log.Fatalf("enable sensitive binding: %v", err)
 		}
-		log.Printf("sensitive-content API enabled: %s (model=%s)", sanitizeURLForLog(resolvedSensitiveURL), resolvedSensitiveModel)
+		log.Printf("sensitive-content API enabled: %s (model=%s, action=%s)", sanitizeURLForLog(resolvedSensitiveURL), resolvedSensitiveModel, resolvedSensitiveAction)
 	} else {
 		if err := store.SetSensitiveEnabled(context.Background(), false); err != nil {
 			log.Fatalf("disable sensitive binding: %v", err)

@@ -213,12 +213,13 @@ agent-audit allow --uses 3 --ttl 10m <id>  # 自定义次数与有效期
 - **模型准确率、脱敏效果与耗时评测**：详见 **[BENCHMARKS.zh-CN.md](BENCHMARKS.zh-CN.md)**（留出集 F1 `96.58%`、FPR `1.55%`、困难哈希/占位符对照集误报率 `0%`、密钥有效掩码率 `94.77%`）。
 - **私有化部署 & 企业定制**：如需内网独立部署、行业规则微调或更高每日额度，可通过上述页面联系我们获取方案。
 
-只需在 `~/.agent-audit/config.yaml` 填入两行（或启动时传 `--sensitive-url` / `--sensitive-api-key`），`sensitive-content` 策略即会**自动开启为 `enforce` 模式**：
+只需在 `~/.agent-audit/config.yaml` 填入两行（或启动时传 `--sensitive-url` / `--sensitive-api-key`），`sensitive-content` 策略即会自动启用。默认策略分工明确：**高危 Shell / 行为风险一律拦截等待人工审批**（`agent-audit allow <trace>` 或 WebUI 单次放行），**敏感内容默认走 `mask` 原地脱敏**（在 `mcp-proxy` 中将真实密钥替换为 `[REDACTED]` 后放行，不打断 Agent 工作流），也可通过 `sensitive_action` 自由切换为 `block` / `shadow` / `off`：
 
 ```yaml
 # ~/.agent-audit/config.yaml
 sensitive_url: "https://www.zhisoft.top/v1/chat/completions"
 sensitive_api_key: "aa_live_..."
+sensitive_action: mask   # mask（默认：原地 [REDACTED] 脱敏） | block（整段拦截） | shadow | off
 ```
 
 也可直接通过命令行启动：
@@ -226,7 +227,8 @@ sensitive_api_key: "aa_live_..."
 ```bash
 agent-audit serve \
   --sensitive-url https://www.zhisoft.top/v1/chat/completions \
-  --sensitive-api-key aa_live_...
+  --sensitive-api-key aa_live_... \
+  --sensitive-action mask
 ```
 
 ### REST API 直接调用与脱敏结果（`safe_content` / `spans`）

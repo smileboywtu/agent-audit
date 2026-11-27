@@ -343,3 +343,38 @@ func TestInlineDualHeadAllowRetainsRoleInScoreDetail(t *testing.T) {
 		t.Fatalf("allow jev-score detail must retain inline role, got %+v", scoreStage.Detail)
 	}
 }
+
+func TestSafeContentRedactionEnforceAndShadow(t *testing.T) {
+	a := blockAttemptWithRole("keep", 0.94)
+	a.Result.SafeContent = "export AWS_ACCESS_KEY_ID=[REDACTED]"
+	out := Policy{
+		Score:         &fakeScorer{attempts: []jevscore.Attempt{a}},
+		WhitelistMode: domain.ModeEnforce,
+		RoleMode:      domain.ModeEnforce,
+	}.Run(catalog.Binding{PolicyKey: "sensitive-content", Mode: domain.ModeEnforce}, "export AWS_ACCESS_KEY_ID=AKIA4X9M2Q7P8L3K6N5R")
+	if !out.Redacted || out.SafeContent != "export AWS_ACCESS_KEY_ID=[REDACTED]" {
+		t.Fatalf("enforce block must expose safe_content, got redacted=%v safe=%q", out.Redacted, out.SafeContent)
+	}
+
+	// Shadow mode must never emit Redacted=true.
+	shadowOut := Policy{
+		Score:         &fakeScorer{attempts: []jevscore.Attempt{a}},
+		WhitelistMode: domain.ModeEnforce,
+		RoleMode:      domain.ModeEnforce,
+	}.Run(catalog.Binding{PolicyKey: "sensitive-content", Mode: domain.ModeShadow}, "export AWS_ACCESS_KEY_ID=AKIA4X9M2Q7P8L3K6N5R")
+	if shadowOut.Redacted || shadowOut.SafeContent != "" {
+		t.Fatalf("shadow mode must not redact, got redacted=%v safe=%q", shadowOut.Redacted, shadowOut.SafeContent)
+	}
+
+	// Inline role release must clear Redacted/SafeContent.
+	rel := blockAttemptWithRole("release", 0.1)
+	rel.Result.SafeContent = "should-not-be-used"
+	relOut := Policy{
+		Score:         &fakeScorer{attempts: []jevscore.Attempt{rel}},
+		WhitelistMode: domain.ModeEnforce,
+		RoleMode:      domain.ModeEnforce,
+	}.Run(catalog.Binding{PolicyKey: "sensitive-content", Mode: domain.ModeEnforce}, "benign placeholder")
+	if relOut.Redacted || relOut.SafeContent != "" {
+		t.Fatalf("released chunk must not redact, got redacted=%v safe=%q", relOut.Redacted, relOut.SafeContent)
+	}
+}

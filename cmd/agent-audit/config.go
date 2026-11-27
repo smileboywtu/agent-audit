@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"gopkg.in/yaml.v3"
 )
@@ -13,16 +14,18 @@ import (
 // Config holds optional user defaults loaded from ~/.agent-audit/config.yaml
 // (or AGENT_AUDIT_CONFIG). Precedence: CLI flags > env vars > config.yaml > defaults.
 type Config struct {
-	Listen          string `yaml:"listen"`
-	MCPListen       string `yaml:"mcp_listen"`
-	DB              string `yaml:"db"`
-	NoAuth          *bool  `yaml:"no_auth"`
-	ServerURL       string `yaml:"server_url"`
-	APIToken        string `yaml:"api_token"`
-	MCPToken        string `yaml:"mcp_token"`
-	SensitiveURL    string `yaml:"sensitive_url"`
-	SensitiveAPIKey string `yaml:"sensitive_api_key"`
-	SensitiveModel  string `yaml:"sensitive_model"`
+	Listen           string `yaml:"listen"`
+	MCPListen        string `yaml:"mcp_listen"`
+	DB               string `yaml:"db"`
+	NoAuth           *bool  `yaml:"no_auth"`
+	ServerURL        string `yaml:"server_url"`
+	APIToken         string `yaml:"api_token"`
+	MCPToken         string `yaml:"mcp_token"`
+	SensitiveURL     string `yaml:"sensitive_url"`
+	SensitiveAPIKey  string `yaml:"sensitive_api_key"`
+	SensitiveModel   string `yaml:"sensitive_model"`
+	SensitiveAction  string `yaml:"sensitive_action"`
+	SensitiveTimeout string `yaml:"sensitive_timeout"`
 }
 
 func defaultConfigPath() string {
@@ -119,6 +122,40 @@ func firstNonEmpty(values ...string) string {
 	return ""
 }
 
+// effectiveSensitiveAction resolves the sensitive-content action:
+// mask (default, in-place [REDACTED] replacement) | block | shadow | off.
+func effectiveSensitiveAction(flagVal string, cfg Config) string {
+	raw := strings.ToLower(firstNonEmpty(
+		flagVal,
+		os.Getenv("AGENT_AUDIT_SENSITIVE_ACTION"),
+		cfg.SensitiveAction,
+		"mask",
+	))
+	switch raw {
+	case "mask", "block", "shadow", "off":
+		return raw
+	default:
+		return "mask"
+	}
+}
+
+func effectiveSensitiveTimeout(flagVal time.Duration, cfg Config, fallback time.Duration) time.Duration {
+	if flagVal > 0 {
+		return flagVal
+	}
+	if envRaw := strings.TrimSpace(os.Getenv("AGENT_AUDIT_SENSITIVE_TIMEOUT")); envRaw != "" {
+		if d, err := time.ParseDuration(envRaw); err == nil && d > 0 {
+			return d
+		}
+	}
+	if cfgRaw := strings.TrimSpace(cfg.SensitiveTimeout); cfgRaw != "" {
+		if d, err := time.ParseDuration(cfgRaw); err == nil && d > 0 {
+			return d
+		}
+	}
+	return fallback
+}
+
 const sampleConfigYAML = `# Agent Audit OSS Lite configuration (~/.agent-audit/config.yaml)
 # Precedence: CLI flags > environment variables > config.yaml > defaults
 
@@ -134,8 +171,10 @@ no_auth: true
 # api_token: ""
 # mcp_token: ""
 
-# Optional: remote sensitive-content detection API
-# sensitive_url: https://api.example.com/v1/sensitive/check
+# Optional: remote sensitive-content detection & redaction API
+# sensitive_url: https://www.zhisoft.top/v1/chat/completions
 # sensitive_api_key: ""
 # sensitive_model: laya-sensitive
+# sensitive_action: mask       # mask (default: redact in-place) | block | shadow | off
+# sensitive_timeout: 10s
 `

@@ -61,15 +61,17 @@ func stageMode(m domain.PolicyMode) domain.PolicyMode {
 }
 
 // Output 是内容策略一次执行的完整结果：计划与决策候选、类别、各 stage 摘要、
-// 尝试次数、延迟、覆盖度和错误码。
+// 尝试次数、延迟、覆盖度、脱敏后安全文本与错误码。
 type Output struct {
-	Planned    decision.PlannedPolicy
-	Categories []policy.Category
-	Stages     []policy.StageRecord
-	Attempts   int
-	LatencyMS  int64
-	Coverage   domain.Coverage
-	ErrorCode  string
+	Planned     decision.PlannedPolicy
+	Categories  []policy.Category
+	Stages      []policy.StageRecord
+	Attempts    int
+	LatencyMS   int64
+	Coverage    domain.Coverage
+	SafeContent string
+	Redacted    bool
+	ErrorCode   string
 }
 
 type blockedChunk struct {
@@ -101,6 +103,8 @@ func (p Policy) Run(binding catalog.Binding, text string) Output {
 	defer cancel()
 	started := time.Now()
 	chunks := splitRunes(text, chunkRunes)
+	safeChunks := make([]string, len(chunks))
+	copy(safeChunks, chunks)
 	out.Coverage = domain.CoverageComplete
 	matched := false
 	categories := map[string]struct{}{}
@@ -112,7 +116,7 @@ func (p Policy) Run(binding catalog.Binding, text string) Output {
 	overallRoleVerdict := "release"
 	overallRoleMaxScore := 0.0
 	overallRoleThreshold := 0.0
-	for _, chunk := range chunks {
+	for i, chunk := range chunks {
 		attempt := p.Score.Check(ctx, chunk)
 		out.Attempts++
 		// checker_busy 内联重试：Retry-After 恒为 1s（服务端契约）。
@@ -144,6 +148,11 @@ func (p Policy) Run(binding catalog.Binding, text string) Output {
 		}
 		if attempt.Result.Action == "block" {
 			matched = true
+			if attempt.Result.SafeContent != "" {
+				safeChunks[i] = attempt.Result.SafeContent
+			} else {
+				safeChunks[i] = "[内容敏感，已被本地过滤]"
+			}
 			blocking = append(blocking, blockedChunk{
 				text:       chunk,
 				categories: attempt.Result.Categories,
@@ -233,6 +242,9 @@ func (p Policy) Run(binding catalog.Binding, text string) Output {
 			out.Planned.Matched = &no
 			out.Planned.Effect = domain.EffectNone
 			out.Categories = nil
+		} else if binding.Mode == domain.ModeEnforce {
+			out.SafeContent = strings.Join(safeChunks, "")
+			out.Redacted = true
 		}
 	}
 	return out
