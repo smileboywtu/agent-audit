@@ -106,6 +106,9 @@ func runServe(args []string) {
 			Name:     "sensitive-content-api",
 			Counters: counters,
 		})
+		if err := store.SetSensitiveEnabled(context.Background(), true); err != nil {
+			log.Fatalf("enable sensitive binding: %v", err)
+		}
 		log.Printf("sensitive-content API enabled: %s (model=%s)", sanitizeURLForLog(resolvedSensitiveURL), resolvedSensitiveModel)
 	} else {
 		if err := store.SetSensitiveEnabled(context.Background(), false); err != nil {

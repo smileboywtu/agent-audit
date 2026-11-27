@@ -183,3 +183,59 @@ func TestSQLiteStoreEndToEnd(t *testing.T) {
 		t.Fatalf("expected block from expression policy, got %s", res4.Decision)
 	}
 }
+
+func TestSetSensitiveEnabledAutoPromotesUntouchedBindings(t *testing.T) {
+	ctx := context.Background()
+	store, err := Open(ctx, filepath.Join(t.TempDir(), "audit.db"))
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	defer func() { _ = store.Close() }()
+
+	if err := store.SetSensitiveEnabled(ctx, false); err != nil {
+		t.Fatalf("disable: %v", err)
+	}
+	if err := store.EnsureIngress(ctx, "claude_code", "default"); err != nil {
+		t.Fatalf("ensure ingress: %v", err)
+	}
+	modeOf := func(agent, appKey string) domain.PolicyMode {
+		t.Helper()
+		bs, err := store.Bindings(ctx, agent, appKey)
+		if err != nil {
+			t.Fatalf("bindings: %v", err)
+		}
+		for _, b := range bs {
+			if b.PolicyKey == "sensitive-content" {
+				return b.Mode
+			}
+		}
+		t.Fatalf("sensitive-content binding not found for %s/%s", agent, appKey)
+		return ""
+	}
+	if got := modeOf("claude_code", "default"); got != domain.ModeOff {
+		t.Fatalf("expected off when disabled, got %q", got)
+	}
+
+	// Enabling sensitive API auto-promotes untouched default bindings (revision=1) to enforce.
+	if err := store.SetSensitiveEnabled(ctx, true); err != nil {
+		t.Fatalf("enable: %v", err)
+	}
+	if got := modeOf("claude_code", "default"); got != domain.ModeEnforce {
+		t.Fatalf("expected auto-promoted enforce, got %q", got)
+	}
+	// New ingresses also default to enforce when enabled.
+	if got := modeOf("mcp_proxy", "default"); got != domain.ModeEnforce {
+		t.Fatalf("expected enforce for new ingress, got %q", got)
+	}
+
+	// If user explicitly turns it off (revision > 1), re-enabling on restart preserves user choice.
+	if _, err := store.SetBinding(ctx, "claude_code", "default", "sensitive-content", domain.ModeOff, 1, "tester"); err != nil {
+		t.Fatalf("manual set off: %v", err)
+	}
+	if err := store.SetSensitiveEnabled(ctx, true); err != nil {
+		t.Fatalf("re-enable: %v", err)
+	}
+	if got := modeOf("claude_code", "default"); got != domain.ModeOff {
+		t.Fatalf("expected user-edited off binding to be preserved, got %q", got)
+	}
+}

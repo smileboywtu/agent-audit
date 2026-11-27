@@ -55,7 +55,7 @@ flowchart LR
     MCPS["MCP Management Server<br/>127.0.0.1:8769/mcp"]
   end
 
-  CLOUD["Optional Cloud Sensitive-Content API<br/>(Coming Soon)"]
+  CLOUD["Optional Cloud Sensitive-Content API<br/>(Free 500/day · Zero Retention)"]
 
   CC -->|sync| API
   MCP -->|sync| API
@@ -203,16 +203,29 @@ Generate or copy your **MCP token** in the WebUI (`/system/settings` → **MCP t
 
 ---
 
-## Optional Cloud Sensitive-Content API (Coming Soon)
+## Optional Cloud Sensitive-Content API
 
-By default, `sensitive-content` is set to `off` when no sensitive-content endpoint is configured.
+By default, `sensitive-content` stays `off` when no endpoint is configured.
 
-A hosted, low-false-positive **307M semantic sensitive-content detection API** (distinguishing real credentials/PII/financial/health secrets from placeholders, test fixtures, and hashes — with Zero Data Retention) is under active development and will plug directly into `oss-lite`:
+You can plug in our hosted, low-false-positive **307M semantic sensitive-content detection API** (`v1.8-unified-dual-head`, distinguishing real credentials / identity / financial / health secrets from `.env.example` placeholders, Git hashes, and test fixtures — **Zero Data Retention**, request payloads are never logged or stored):
+
+- **Online Playground (no login required)** & **Free API Key (500 calls/day)**: **[https://www.zhisoft.top/agent-audit](https://www.zhisoft.top/agent-audit)**
+- **On-premise deployment & enterprise customization**: Contact us from the page above for self-hosted deployments, custom rules, or higher daily quotas.
+
+Add two lines to `~/.agent-audit/config.yaml` (or pass `--sensitive-url` / `--sensitive-api-key` to `agent-audit serve`) and `sensitive-content` will be **automatically enabled in `enforce` mode**:
 
 ```yaml
-# ~/.agent-audit/config.yaml (preview — cloud endpoint coming soon)
-sensitive_url: "https://api.example.com/v1/sensitive/check"
-sensitive_api_key: "sk-..."
+# ~/.agent-audit/config.yaml
+sensitive_url: "https://www.zhisoft.top/v1/chat/completions"
+sensitive_api_key: "aa_live_..."
+```
+
+Or start directly via CLI:
+
+```bash
+agent-audit serve \
+  --sensitive-url https://www.zhisoft.top/v1/chat/completions \
+  --sensitive-api-key aa_live_...
 ```
 
 ---

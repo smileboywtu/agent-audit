@@ -55,7 +55,7 @@ flowchart LR
     MCPS["MCP 管理服务<br/>127.0.0.1:8769/mcp"]
   end
 
-  CLOUD["可选：云端敏感内容检测 API<br/>（即将开放）"]
+  CLOUD["可选：云端敏感内容检测 API<br/>（每日免费 500 次 · 零正文留存）"]
 
   CC -->|sync| API
   MCP -->|sync| API
@@ -203,16 +203,29 @@ agent-audit allow --uses 3 --ttl 10m <id>  # 自定义次数与有效期
 
 ---
 
-## 云端敏感内容检测 API 接入（即将开放）
+## 云端敏感内容检测 API 接入
 
 未配置敏感内容检测地址时，`sensitive-content` 策略默认保持关闭（`off`），不会产生虚假安全感。
 
-面向 AI Agent 工具返回内容的**低误报语义级敏感内容检测 API**（区分真实凭据/密钥/隐私数据与测试夹具、占位符、构建哈希，承诺零正文留存）正在开发中，上线后只需在 `~/.agent-audit/config.yaml` 填入两行即可接入：
+现已开放面向 AI Agent 工具返回内容的**低误报语义级敏感内容检测 API**（`v1.8-unified-dual-head` 双头模型，精准区分真实凭据/身份/金融/医疗敏感数据与 `.env.example` 占位符、Git 哈希、测试夹具，**Zero Data Retention 零正文留存**，不落盘、不写日志）：
+
+- **免登录在线 Playground & 免费 API Key（每日 500 次）**：**[https://www.zhisoft.top/agent-audit](https://www.zhisoft.top/agent-audit)**
+- **私有化部署 & 企业定制**：如需内网独立部署、行业规则微调或更高每日额度，可通过上述页面联系我们获取方案。
+
+只需在 `~/.agent-audit/config.yaml` 填入两行（或启动时传 `--sensitive-url` / `--sensitive-api-key`），`sensitive-content` 策略即会**自动开启为 `enforce` 模式**：
 
 ```yaml
-# ~/.agent-audit/config.yaml（待云端 API 上线后启用）
-sensitive_url: "https://api.example.com/v1/sensitive/check"
-sensitive_api_key: "sk-..."
+# ~/.agent-audit/config.yaml
+sensitive_url: "https://www.zhisoft.top/v1/chat/completions"
+sensitive_api_key: "aa_live_..."
+```
+
+也可直接通过命令行启动：
+
+```bash
+agent-audit serve \
+  --sensitive-url https://www.zhisoft.top/v1/chat/completions \
+  --sensitive-api-key aa_live_...
 ```
 
 ---

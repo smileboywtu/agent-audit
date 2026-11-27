@@ -16,15 +16,23 @@ import (
 // for new ingresses. When disabled (no --sensitive-url configured), new
 // ingresses default sensitive-content to off and existing bindings are synced
 // to off so the UI never displays an unconfigured detector as active.
+// When enabled, any existing untouched default bindings (revision = 1, mode = 'off')
+// are automatically promoted to enforce so users do not have to manually toggle
+// them after adding --sensitive-url / --sensitive-api-key. Bindings explicitly
+// edited by the user (revision > 1) are preserved.
 func (s *Store) SetSensitiveEnabled(ctx context.Context, enabled bool) error {
 	s.sensitiveEnabled = enabled
+	now := formatTime(time.Now())
 	if !enabled {
 		_, err := s.db.ExecContext(ctx, `
 			UPDATE ingress_bindings SET mode = 'off', updated_at = ?
-			WHERE policy_key = 'sensitive-content' AND mode != 'off'`, formatTime(time.Now()))
+			WHERE policy_key = 'sensitive-content' AND mode != 'off'`, now)
 		return err
 	}
-	return nil
+	_, err := s.db.ExecContext(ctx, `
+		UPDATE ingress_bindings SET mode = 'enforce', updated_at = ?
+		WHERE policy_key = 'sensitive-content' AND mode = 'off' AND revision = 1`, now)
+	return err
 }
 
 // EnsureIngress registers an ingress point with default policy bindings if not yet present.
