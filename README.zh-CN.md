@@ -210,6 +210,7 @@ agent-audit allow --uses 3 --ttl 10m <id>  # 自定义次数与有效期
 现已开放面向 AI Agent 工具返回内容的**低误报语义级敏感内容检测与脱敏 API**（`v1.8-unified-dual-head-span` 模型）：单次前向推理即可区分真实凭据/身份/金融/医疗敏感数据与 `.env.example` 占位符、Git 哈希、测试夹具，并同步返回**字符级敏感区间（`spans`）**与**脱敏后安全文本（`safe_content`，自动将敏感值替换为 `[REDACTED]`）**，全程 **Zero Data Retention 零正文留存**（不落盘、不写日志）：
 
 - **免登录在线 Playground & 免费 API Key（每日 500 次）**：**[https://www.zhisoft.top/agent-audit](https://www.zhisoft.top/agent-audit)**
+- **模型准确率、脱敏效果与耗时评测**：详见 **[BENCHMARKS.zh-CN.md](BENCHMARKS.zh-CN.md)**（留出集 F1 `96.58%`、FPR `1.55%`、困难哈希/占位符对照集误报率 `0%`、密钥有效掩码率 `94.77%`）。
 - **私有化部署 & 企业定制**：如需内网独立部署、行业规则微调或更高每日额度，可通过上述页面联系我们获取方案。
 
 只需在 `~/.agent-audit/config.yaml` 填入两行（或启动时传 `--sensitive-url` / `--sensitive-api-key`），`sensitive-content` 策略即会**自动开启为 `enforce` 模式**：

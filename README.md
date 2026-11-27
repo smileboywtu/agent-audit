@@ -210,6 +210,7 @@ By default, `sensitive-content` stays `off` when no endpoint is configured.
 You can plug in our hosted, low-false-positive **307M semantic sensitive-content detection & redaction API** (`v1.8-unified-dual-head-span`), which in a single forward pass distinguishes real credentials / identity / financial / health secrets from `.env.example` placeholders, Git hashes, and test fixtures, and returns **character-level sensitive `spans`** together with **redacted `safe_content`** (replacing secrets with `[REDACTED]`) — **Zero Data Retention** (request payloads are never logged or stored):
 
 - **Online Playground (no login required)** & **Free API Key (500 calls/day)**: **[https://www.zhisoft.top/agent-audit](https://www.zhisoft.top/agent-audit)**
+- **Accuracy, Masking & Latency Benchmarks**: See **[BENCHMARKS.md](BENCHMARKS.md)** (`96.58%` holdout F1, `1.55%` FPR, `0%` FPR on hard contrastive hashes/UUIDs/placeholders, `94.77%` effective secret masking).
 - **On-premise deployment & enterprise customization**: Contact us from the page above for self-hosted deployments, custom rules, or higher daily quotas.
 
 Add two lines to `~/.agent-audit/config.yaml` (or pass `--sensitive-url` / `--sensitive-api-key` to `agent-audit serve`) and `sensitive-content` will be **automatically enabled in `enforce` mode**:
